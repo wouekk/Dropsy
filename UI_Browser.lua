@@ -270,6 +270,7 @@ local function MobRow(parent)
     wash(r)
     twoLines(r, 34, -10, -29, 60, 88)
     T.Hover(r)
+    T.Full(r, false, { r.name, r.sub })
     r:SetScript("OnClick", function(self)
         if self.item then B.Select(self.item.res, self.item.match) end
     end)
@@ -295,6 +296,8 @@ local function MobRowUpdate(r, it)
     if key == "speed" and best then r.note:SetText(lower(Pr.TIER_LABEL[best.tier or "unknown"] or "vendor price"))
     elseif res.hour and res.hour > 0 and not it.match and key ~= "price" and key ~= "chance" then r.note:SetText(T.Money(res.value) .. " a kill")
     else r.note:SetText(chance > 0 and (it.match and D.Chance or D.OneIn)(chance) or best and "rate unknown" or "") end
+    -- the list moved under the mouse
+    if GameTooltip:GetOwner() == r then T.ShowFull(r, false, { r.name, r.sub }) end
 end
 
 local TRUST = { [2] = "seen on Forever", [1] = "estimate" }
@@ -315,7 +318,8 @@ local function DropRow(parent)
     end)
     r:HookScript("OnEnter", function(self)
         local d = self.drop
-        if not d or d.coin then return end
+        if not d then return end
+        if d.coin then T.ShowFull(self, false, { self.name, self.sub }) return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         if GameTooltip.SetItemByID then GameTooltip:SetItemByID(d.id) end
         GameTooltip:AddLine(" ")
@@ -558,6 +562,7 @@ local function BuildList(f)
     d.name:SetPoint("TOPLEFT", 16, -13); d.name:SetPoint("TOPRIGHT", -14, -13)
     d.sub = T.Text(d.top, "sub", "dim")
     d.sub:SetPoint("TOPLEFT", 16, -42); d.sub:SetPoint("TOPRIGHT", -14, -42)
+    T.Full(d.top, true, { d.name, d.sub })
     d.kill = fact(d.top, 16, "per kill")
     d.any = fact(d.top, 120, "any drop")
     d.best = fact(d.top, 224, "jackpot")
@@ -793,6 +798,9 @@ local function Build()
     win.sub = T.Text(head, "sub", "dim")
     win.sub:SetPoint("TOPLEFT", PAD, -46)
     win.sub:SetPoint("TOPRIGHT", -290, -46)
+    local over = CreateFrame("Frame", nil, head)
+    over:SetAllPoints(win.sub)
+    T.Full(over, true, { win.title, win.sub })
     local line = T.Line(head, 0.34)
     line:SetPoint("BOTTOMLEFT"); line:SetPoint("BOTTOMRIGHT")
     T.Glow(head, line, 300, 120)

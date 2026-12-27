@@ -57,6 +57,7 @@ function O.Build(page, INNER)
         r:SetPoint("TOPLEFT", 1, -cy)
         r:SetSize(INNER - 2, h)
         r.name = T.Text(r, "strong")
+        r.name:SetWidth(400)
         r.name:SetText(label)
         if help then r.name:SetPoint("TOPLEFT", 16, -10) else r.name:SetPoint("LEFT", 16, 0) end
         if help then
@@ -65,6 +66,7 @@ function O.Build(page, INNER)
             r.help:SetWidth(400)
             r.help:SetText(help)
         end
+        T.Full(r, true, { r.name, r.help })
         card.last = T.Line(r, 0.16)
         card.last:SetPoint("BOTTOMLEFT", 16, 0); card.last:SetPoint("BOTTOMRIGHT", -14, 0)
         cy = cy + h
@@ -79,6 +81,7 @@ function O.Build(page, INNER)
     -- g: a group of settings in D.P, key: the setting; both are read live
     local function switch(label, help, g, key, after)
         local r = row(label, help)
+        r.name:SetWidth(580)
         if help then r.help:SetWidth(580) end
         return keep(T.Switch(r, function() return D.P[g][key] end, function(v)
             D.P[g][key] = v

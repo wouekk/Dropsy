@@ -471,6 +471,41 @@ function T.Tip(frame, fn)
     frame:HookScript("OnLeave", function() GameTooltip:Hide() end)
 end
 
+-- The whole of the texts that are cut off on screen, in a tooltip. The first one
+-- is its title, cut or not. Nothing is cut: no tooltip.
+-- under: the tooltip hangs below the cut text, for frames much wider than their words
+local function showFull(frame, under, texts)
+    local first, title = nil, texts[1]
+    for _, fs in ipairs(texts) do
+        if fs:IsVisible() and fs:IsTruncated() then
+            if not first then
+                first = fs
+                GameTooltip:SetOwner(frame, under and "ANCHOR_NONE" or "ANCHOR_RIGHT")
+                if under then
+                    GameTooltip:ClearAllPoints()
+                    GameTooltip:SetPoint("TOPLEFT", fs, "BOTTOMLEFT", 0, -6)
+                end
+                GameTooltip:AddLine(title:GetText(), 1, 1, 1, true)
+            end
+            local c = T.C.dim
+            if fs ~= title then GameTooltip:AddLine(fs:GetText(), c[1], c[2], c[3], true) end
+        end
+    end
+    if first then GameTooltip:Show()
+    elseif GameTooltip:GetOwner() == frame then GameTooltip:Hide() end
+end
+T.ShowFull = showFull
+
+function T.Full(frame, under, texts)
+    frame:HookScript("OnEnter", function(self) showFull(self, under, texts) end)
+    frame:HookScript("OnLeave", function() GameTooltip:Hide() end)
+    -- a plain frame only watches the mouse: clicks and drags still reach the window
+    if frame:GetObjectType() == "Frame" then
+        frame:SetMouseMotionEnabled(true)
+        frame:SetMouseClickEnabled(false)
+    end
+end
+
 local function click()
     if SOUNDKIT then D.SafeCall(PlaySound, SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON or 856) end
 end
@@ -787,6 +822,7 @@ function T.Field(parent, width, height, hint, bare, name)
     local function empty(self) self.hint:SetShown(self:GetText() == "" and not self:HasFocus()) end
     eb:SetScript("OnEnter", function(self) box(self, true) end)
     eb:SetScript("OnLeave", function(self) box(self) end)
+    T.Full(eb, false, { eb.hint })
     eb:SetScript("OnEditFocusGained", function(self) fade(self.lit, 1); box(self); empty(self) end)
     eb:SetScript("OnTextChanged", empty)
     eb:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)

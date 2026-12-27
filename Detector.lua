@@ -239,6 +239,9 @@ local function CreateToast()
         r.price:SetWidth(66)
         toast.rows[i] = r
     end
+    local texts = { toast.title, toast.sub }
+    for i, r in ipairs(toast.rows) do texts[i + 2] = r.name end
+    T.Full(toast, false, texts)
     toast.follow = T.Button(body, "Follow", 92, 30, ToggleFollow, "gold")
     toast.follow:SetPoint("BOTTOMLEFT", LEFT, 14)
     toast.more = T.Button(body, "See all drops", nil, 30, OpenMob, "quiet")

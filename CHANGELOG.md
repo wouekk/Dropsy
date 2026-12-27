@@ -1,5 +1,9 @@
 # Dropsy changelog
 
+## 0.8.3
+2026-12-27.
+- Text that is cut off with "..." shows in full in a tooltip when you hover over it: settings, mob lists, the chosen mob, the line under the page title and the alert popup.
+
 ## 0.8.2
 2026-12-27.
 - Clearer name for the badge sliders in Settings: "Minimum yield per kill to show the badge".
