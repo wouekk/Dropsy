@@ -1,5 +1,14 @@
 # Dropsy changelog
 
+## 0.8.0
+2026-12-27.
+- Three modes, in the side column and in Settings. Luxury is Dropsy as you know it: drops worth a lot, however rare. Sweat looks for steady gold: drops that fall often, grey vendor trash and coin. Mixed counts both.
+- Sweat and Mixed show gold per hour and sort by it. You set your kills per hour. Dropsy counts fewer when a mob has few spawn points.
+- Skins count when your character has Skinning.
+- New settings for Sweat and Mixed: lowest price, lowest drop chance, kills per hour, badge limit, coin and skins.
+- /dropsy mode luxury, sweat or mixed.
+- Nothing changes until you pick another mode. The drop data is read again once after this update.
+
 ## 0.7.0
 2026-12-27.
 - More ways to sort. A mob's drops: by worth per kill, price, drop chance, rarity, selling speed, type or name. Mob lists: by value per kill, drop chance, best item's price or rarity, selling speed, level or name. Pick the same one again to turn the order around.

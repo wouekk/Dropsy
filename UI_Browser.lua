@@ -61,8 +61,10 @@ local DROP_SORTS = {
     { "type", "Type", "recipes first", "greens first", function(d) return TYPE[d.cat or ""] end, true },
     { "name", "Name", "A to Z", "Z to A", function(d) return lower(d.name) end, true },
 }
+-- The last field: only in Sweat and Mixed.
 -- of a mob on the list: { res, match = the drops searched for, drop = the one its row shows }
 local MOB_SORTS = {
+    { "hour", "Gold per hour", "highest first", "lowest first", function(it) return above0(it.res.hour or 0) end, false, true },
     { "value", "Value per kill", "highest first", "lowest first", function(it) return above0(it.res.value) end },
     { "chance", "Drop chance", "highest first", "lowest first", function(it)
         if it.match then return above0(it.drop.p) end
@@ -109,13 +111,19 @@ end
 local byItem = false
 local function MobSort()
     local P = D.P.browser
-    if current ~= "search" then return P.sort, P.sortDesc end
-    if P.searchSort then return P.searchSort, P.searchDesc end
-    return byItem and "chance" or "value", true
+    if current ~= "search" then
+        if not D.Steady() then return P.sort, P.sortDesc end
+        if P.steadySort then return P.steadySort, P.steadyDesc end
+        return "hour", true
+    end
+    if P.searchSort and (P.searchSort ~= "hour" or D.Steady()) then return P.searchSort, P.searchDesc end
+    return byItem and "chance" or D.Steady() and "hour" or "value", true
 end
 local function SetMobSort(key, high)
     local P = D.P.browser
-    if current == "search" then P.searchSort, P.searchDesc = key, high else P.sort, P.sortDesc = key, high end
+    if current == "search" then P.searchSort, P.searchDesc = key, high
+    elseif D.Steady() then P.steadySort, P.steadyDesc = key, high
+    else P.sort, P.sortDesc = key, high end
     page.list.offset = 0
 end
 
@@ -153,11 +161,11 @@ local function SearchResults(q)
             local res = Sc.Mob(npc)
             if res then out[#out + 1] = { res = res }; mobs = mobs + 1; return end
         end
-        if not any or type(m.d) ~= "table" then return end
+        if not any then return end
         local match
-        for _, v in ipairs(m.d) do
+        I.EachDrop(m, function(v)
             if wanted[floor(v / 65536)] then match = match or {}; match[#match + 1] = Sc.Drop(v) end
-        end
+        end)
         if match then out[#out + 1] = { res = Sc.Mob(npc) or Plain(npc, m), match = match } end
     end)
     return out, mobs == 0 and any
@@ -186,8 +194,9 @@ end
 local function SortedDrops()
     local list, has = {}, {}
     local function add(d)
-        if has[d.id] then return end
-        has[d.id] = true
+        local key = d.skin and -d.id or d.id        -- leather can drop and be skinned
+        if has[key] then return end
+        has[key] = true
         local _, name = F.ItemName(d.id)
         d.name = name
         list[#list + 1] = d
@@ -195,6 +204,9 @@ local function SortedDrops()
     for _, d in ipairs(selected.drops) do add(d) end
     for _, d in ipairs(selectedMatch or {}) do add(Sc.Drop(I.Pack(d.id, floor(d.p * 10000 + 0.5), d.trust))) end
     local P = D.P.browser
+    if selected.coin then
+        list[#list + 1] = { id = 0, coin = true, name = "Coin", p = 1, q = 1, trust = S.TRUST_FOREVER, price = selected.coin, value = selected.coin, ev = selected.coin }
+    end
     sortBy(list, sortOf(DROP_SORTS, P.dropSort)[5], P.dropDesc, dropTie)
     return list
 end
@@ -205,13 +217,13 @@ local function SortButton(parent, sorts, get, set)
         local out, key, high = {}, get()
         for _, s in ipairs(sorts) do
             local on, low = s[1] == key, s[6] or false
-            out[#out + 1] = {
+            if D.Steady() or not s[7] then out[#out + 1] = {
                 label = s[2], on = on, note = on and (high ~= low and s[3] or s[4]) or nil,
                 click = function()
                     if on then set(s[1], not high) else set(s[1], not low) end
                     B.Refresh()
                 end,
-            }
+            } end
         end
         return out
     end)
@@ -272,14 +284,16 @@ local function MobRowUpdate(r, it)
     r.icon:SetTexture(best and F.IconFile(best.id) or F.GEM)
     r.name:SetText((Fo.Is(res.name) and (Fo.Icon(14) .. " ") or "") .. res.name)
     local level = B.LevelText(res)
-    r.sub:SetText((level ~= "" and (T.Color("muted", level) .. "  ") or "") .. (best and F.ItemName(best.id) or "No valuable drops"))
+    r.sub:SetText((level ~= "" and (T.Color("muted", level) .. "  ") or "") .. (best and F.ItemName(best.id) or res.coin and "Only coin" or "No valuable drops"))
     -- the numbers it is sorted by
     local key = MobSort()
     if key == "price" then r.gold:SetText(best and T.Money(best.value) or "")
+    elseif res.hour then r.gold:SetText(res.hour > 0 and T.Money(res.hour) or "")
     else r.gold:SetText(res.value > 0 and T.Money(res.value) or "") end
     local chance = res.anyP
     if best and (it.match or key == "price") then chance = best.p end
     if key == "speed" and best then r.note:SetText(lower(Pr.TIER_LABEL[best.tier or "unknown"] or "vendor price"))
+    elseif res.hour and res.hour > 0 and not it.match and key ~= "price" and key ~= "chance" then r.note:SetText(T.Money(res.value) .. " a kill")
     else r.note:SetText(chance > 0 and (it.match and D.Chance or D.OneIn)(chance) or best and "rate unknown" or "") end
 end
 
@@ -290,7 +304,7 @@ local function DropRow(parent)
     twoLines(r, 28, -7, -25, 54, 100)
     T.Hover(r)
     r:SetScript("OnClick", function(self)
-        if self.drop and IsModifiedClick("CHATLINK") then
+        if self.drop and not self.drop.coin and IsModifiedClick("CHATLINK") then
             local link = F.Link(self.drop.id)
             -- Forever has the first one, older clients the second
             local insert = ChatFrameUtil and ChatFrameUtil.InsertLink or ChatEdit_InsertLink
@@ -301,7 +315,7 @@ local function DropRow(parent)
     end)
     r:HookScript("OnEnter", function(self)
         local d = self.drop
-        if not d then return end
+        if not d or d.coin then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         if GameTooltip.SetItemByID then GameTooltip:SetItemByID(d.id) end
         GameTooltip:AddLine(" ")
@@ -326,9 +340,17 @@ end
 
 local function DropRowUpdate(r, d)
     r.drop = d
+    if d.coin then
+        r.icon:SetTexture("Interface\\Icons\\INV_Misc_Coin_01")
+        r.name:SetText(d.name)
+        r.sub:SetText("Average per kill, seen on Forever")
+        r.gold:SetText(T.Money(d.value))
+        r.note:SetText("")
+        return
+    end
     r.icon:SetTexture(F.IconFile(d.id))
     r.name:SetText(F.ItemName(d.id) .. (d.jackpot and T.Color("jackpot", " !") or ""))
-    r.sub:SetText(d.p > 0 and (D.Chance(d.p) .. ", " .. (TRUST[d.trust or 1] or "estimate")) or "Drops here, rate unknown")
+    r.sub:SetText(d.p > 0 and (D.Chance(d.p) .. ", " .. (d.skin and "from skinning" or TRUST[d.trust or 1] or "estimate")) or "Drops here, rate unknown")
     r.gold:SetText(T.Money(d.value))
     r.note:SetText(d.tier == "vendor" and "vendor price" or (F.Speed(d) .. " " .. lower(Pr.TIER_LABEL[d.tier or "unknown"])))
 end
@@ -366,10 +388,17 @@ function B.RefreshDetail()
     d.sub:SetText(table.concat(parts, ", "))
     local known = res.value > 0
     d.kill.value:SetText(known and T.Money(res.value) or "Unknown")
-    d.any.value:SetText(known and D.OneIn(res.anyP) or "Unknown")
-    d.best.value:SetText(res.jackpot and T.Money(res.jackpot.value) or "None")
+    -- Sweat: gold per hour in the place of the jackpot; Mixed: of the chance
+    local mode = D.P.mode
+    d.any.value:SetText(mode == "mixed" and T.Money(res.hour or 0) or known and (mode == "sweat" and D.Chance or D.OneIn)(res.anyP) or "Unknown")
+    d.any.caption:SetText(mode == "mixed" and "per hour" or "any drop")
+    T.Tint(d.any.value, mode == "mixed" and known and "gold" or "text")
+    d.best.caption:SetText(mode == "sweat" and "per hour" or "jackpot")
+    d.head:SetText(mode == "luxury" and "Valuable drops" or mode == "sweat" and "Steady drops" or "Drops")
+    if mode == "sweat" then d.best.value:SetText(known and T.Money(res.hour or 0) or "Unknown")
+    else d.best.value:SetText(res.jackpot and T.Money(res.jackpot.value) or "None") end
     T.Tint(d.kill.value, known and "gold" or "dim")
-    T.Tint(d.best.value, res.jackpot and "gold" or "dim")
+    T.Tint(d.best.value, (mode == "sweat" and known or mode ~= "sweat" and res.jackpot) and "gold" or "dim")
     local drops = SortedDrops()
     d.count:SetText(#drops > 0 and #drops or "")
     d.sort:Refresh()
@@ -624,6 +653,18 @@ local function BuildSide()
     side.nav = {}
     for i, d in ipairs(PAGES) do side.nav[d[1]] = navButton(f, d, -HEAD - 14 - (i - 1) * 42) end
 
+    local what = T.Text(f, "sub", "faint")
+    what:SetPoint("BOTTOMLEFT", 20, 142)
+    what:SetText("Mode")
+    side.mode = T.Choice(f, { { "luxury", "Luxury" }, { "sweat", "Sweat" }, { "mixed", "Mixed" } }, 53,
+        function() return D.P.mode end, D.SetMode)
+    side.mode:SetPoint("BOTTOMLEFT", 10, 106)
+    for i, text in ipairs({ "Rare drops worth a lot, however seldom they fall.",
+        "Drops that fall all the time, vendor trash and coin. Sorted by gold per hour.",
+        "Both: the big drops and the steady gold." }) do
+        T.Tip(side.mode.cells[i], function(_, t) t:AddLine(text, 1, 1, 1, true) end)
+    end
+
     local rule = T.Line(f, 0.22)
     rule:SetPoint("BOTTOMLEFT", 16, 92); rule:SetPoint("BOTTOMRIGHT", -16, 92)
     side.state = T.Text(f, "strong")
@@ -636,7 +677,7 @@ local function BuildSide()
     T.Tip(side.switch, function(_, t) t:AddLine("Alerts for jackpot mobs, rare spawns and mobs you follow.", 1, 1, 1, true) end)
     local l = T.Text(f, "sub", "faint")
     l:SetPoint("BOTTOMLEFT", 20, 28)
-    l:SetText("Best here")
+    side.bestLabel = l
     side.best = T.Text(f, "strong", "gold", "RIGHT")
     side.best:SetPoint("BOTTOMRIGHT", -18, 28)
 end
@@ -649,8 +690,10 @@ local function RefreshSide()
     side.state:SetText(D.P.alerts.enabled and "Alerts on" or "Alerts off")
     T.Tint(side.state, D.P.alerts.enabled and "text" or "dim")
     side.switch:Refresh()
+    side.mode:Refresh()
     local best = Dt.ZoneResults()[1]
-    side.best:SetText(best and best.value > 0 and T.Money(best.value) or T.Color("muted", B.Loading() and "loading" or "nothing"))
+    side.bestLabel:SetText(D.Steady() and "Per hour" or "Best here")
+    side.best:SetText(best and best.value > 0 and T.Money(best.hour or best.value) or T.Color("muted", B.Loading() and "loading" or "nothing"))
 end
 
 -- The first seconds after login: nothing was looked up yet. In a fight at login

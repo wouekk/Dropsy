@@ -170,6 +170,16 @@ end
 --  Defaults (all money values are copper)
 -------------------------------------------------------------------------------
 local DEFAULTS = {
+    mode = "luxury",            -- "luxury": valuable drops, however rare. "sweat": common
+                                -- drops, coin and skins, by gold per hour. "mixed": both
+    steady = {                  -- what Sweat and Mixed count
+        min = 500,              -- a common drop counts from this price (5s)
+        chance = 5,             -- and from this chance, in percent
+        kills = 120,            -- kills per hour, for gold per hour
+        badge = 1000,           -- a badge from this steady income per kill (10s)
+        coin = true,            -- the coin a mob carries
+        skin = true,            -- skins, when this character has Skinning
+    },
     price = {
         source = "DBMarket",    -- TSM price source key, or "custom"
         custom = "",            -- TSM custom price string when source == "custom"
@@ -286,6 +296,7 @@ function D.InitDB()
         db.version = 3
     end
     MergeDefaults(db.profile, DEFAULTS)
+    if not D.MODES[db.profile.mode] then db.profile.mode = "luxury" end
     D.db = db
     D.P = db.profile
     D.debug = db.profile.debug
@@ -298,6 +309,15 @@ local function Restore(dst, src)
         if type(v) == "table" and type(src[k]) == "table" then Restore(v, src[k]) else dst[k] = nil end
     end
     MergeDefaults(dst, src)
+end
+
+-- The mode decides which mobs and drops exist at all, so everything listens
+D.MODES = { luxury = "Luxury", sweat = "Sweat", mixed = "Mixed" }
+function D.Steady() return D.P.mode ~= "luxury" end      -- do common drops count?
+function D.SetMode(mode)
+    if not D.MODES[mode] or D.P.mode == mode then return end
+    D.P.mode = mode
+    D.Fire("OPTIONS_CHANGED")
 end
 
 function D.ResetSettings()
@@ -376,6 +396,7 @@ local HELP = {
     "  /dropsy  (or /dsy)      open the window",
     "  /dropsy options         settings",
     "  /dropsy find <name>     look up a mob or an item",
+    "  /dropsy mode <name>     luxury, sweat or mixed",
     "  /dropsy status          data sources, index and TSM state",
     "  /dropsy follow [name]   follow / unfollow a mob (default: your target)",
     "  /dropsy following       list followed mobs in the browser",
@@ -402,6 +423,10 @@ local function SlashHandler(msg)
         D.Fire("TRACKER_OPEN")
     elseif cmd == "following" then
         D.Fire("BROWSER_TAB", "follow")
+    elseif cmd == "mode" then
+        rest = lower(rest)
+        if D.MODES[rest] then D.SetMode(rest) end
+        D.Print("mode: %s%s", D.MODES[D.P.mode], D.MODES[rest] and "" or ". Pick one with /dropsy mode luxury, sweat or mixed.")
     elseif cmd == "status" then
         D.Fire("PRINT_STATUS")
     elseif cmd == "rebuild" then

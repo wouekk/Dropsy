@@ -85,6 +85,7 @@ end
 function F.DropParts(d)
     local nameText = F.ItemName(d.id)
     local left = F.Icon(d.id) .. " " .. nameText
+    if d.skin then left = left .. T.Color("muted", " (skin)") end
     if d.jackpot then left = left .. " " .. T.Color("jackpot", "!") end
     local chance = d.p > 0 and D.Chance(d.p) or "rate ?"
     local right = D.Money(d.value) .. " " .. F.Speed(d) .. "  " .. T.Color("text", chance) .. " " .. TRUST_TEXT[d.trust or 1]
@@ -96,8 +97,10 @@ function F.Header(res, variants)
     local lead = (D.Follow and D.Follow.Is(res.name)) and (D.Follow.Icon(14) .. " " .. T.Color("accent", "following")) or (gem .. " " .. T.Color("accent", "Dropsy"))
     local parts = { lead }
     if res.value > 0 then
-        parts[#parts + 1] = T.Color("dim", "any valuable ") .. T.Color("text", D.OneIn(res.anyP))
+        -- in Sweat nearly every kill gives something, so the chance says nothing
+        if D.P.mode ~= "sweat" then parts[#parts + 1] = T.Color("dim", "any valuable ") .. T.Color("text", D.OneIn(res.anyP)) end
         parts[#parts + 1] = T.Color("text", D.Money(res.value)) .. T.Color("dim", "/kill")
+        if res.hour then parts[#parts + 1] = T.Color("text", D.Money(res.hour)) .. T.Color("dim", "/hour") end
     else
         parts[#parts + 1] = T.Color("dim", "rates unknown")
     end

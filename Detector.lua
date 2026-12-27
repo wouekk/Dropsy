@@ -86,6 +86,7 @@ function Dt.RebuildCandidates()
     end
     for _, res in pairs(best) do zoneList[#zoneList + 1] = res end
     tsort(zoneList, function(a, b)
+        if a.hour and b.hour and a.hour ~= b.hour then return a.hour > b.hour end
         if (a.jackpot ~= nil) ~= (b.jackpot ~= nil) and a.value == b.value then return a.jackpot ~= nil end
         return a.value > b.value
     end)
@@ -95,7 +96,7 @@ function Dt.RebuildCandidates()
         if #tipCands < MAX_TIPS then
             tipCands[#tipCands + 1] = { name = name, text = F.Block(res, P.tooltip.lines or 3) }
         end
-        if followed or (#plateCands < MAX_BADGES and Sc.Worth(res, P.plates.minValue)) then
+        if followed or (#plateCands < MAX_BADGES and Sc.Badge(res)) then
             plateCands[#plateCands + 1] = { name = name, text = D.Plates.BadgeText(res, followed) }
         end
     end
@@ -279,7 +280,7 @@ function Show(res)
         parts[#parts + 1] = T.Color("gold", T.Money(res.value)) .. " per kill"
         parts[#parts + 1] = "any drop " .. D.OneIn(res.anyP)
     else
-        parts[#parts + 1] = res.drops and #res.drops > 0 and "Drop rates unknown" or "No valuable drops known"
+        parts[#parts + 1] = res.drops and #res.drops > 0 and "Drop rates unknown" or res.coin and "Only coin" or "No valuable drops known"
     end
     toast.sub:SetText(table.concat(parts, ", "))
     local top = res.drops and Sc.Top(res, D.P.alerts.drops or 3) or {}

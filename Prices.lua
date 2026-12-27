@@ -10,6 +10,8 @@
 --                  -> DBRegionMarketAvg -> DBMinBuyout -> DBRegionSaleAvg
 --                  -> DBHistorical -> vendor
 --    realistic     never above DBRegionSaleAvg (what it really sold for)
+--    odds and ends grey items are worth their vendor price; so are white ones
+--                  that are no material, unless they are known to sell
 --    soulbound     bind-on-pickup items are worth their vendor price
 --
 --  Liquidity (how fast it moves), from the region sale data:
@@ -209,7 +211,14 @@ local function Compute(itemID)
     local sell, bind = ItemFacts(itemID)
     e.bop = bind == 1
     local vendor = VendorPrice(itemID)
-    if e.bop and P.bopVendor then
+    -- Somebody always lists a grey sword for 10g
+    local q = e.tag ~= "T" and D.Value.Quality(itemID)
+    local junk = q == 0
+    if q == 1 and e.price and not D.Value.Category(itemID) then
+        local tier = Tier(e.perDay, e.rate)
+        junk = tier == "unknown" or tier == "veryslow"
+    end
+    if (e.bop and P.bopVendor) or junk then
         e.price, e.tag, e.rate, e.perDay = vendor, "V", nil, nil
     elseif not e.price or (vendor and e.price < vendor) then
         -- the auction house can never be worth less than the vendor

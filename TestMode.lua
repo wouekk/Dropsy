@@ -211,8 +211,12 @@ local function Checks()
 end
 
 function TM.Run()
+    -- the checks are written for Luxury; the player's mode comes back after them
+    local mode = D.P.mode
+    D.P.mode = "luxury"
     Inject(keep)
     local ok, err = pcall(Checks)
+    D.P.mode = mode
     Done()
     if not ok then D.Print("|cffff8052the self-check stopped:|r %s", tostring(err)) end
 end
@@ -225,7 +229,7 @@ local function YesNo(b) return b and "|cff5fd068yes|r" or "|cffff8052no|r" end
 D.On("PRINT_STATUS", function()
     local st = S.Status()
     local idx, prog, note = I.State()
-    D.Print("version %s", D.VERSION)
+    D.Print("version %s, mode %s", D.VERSION, D.MODES[D.P.mode])
     D.Print("ForeverDB: %s%s", YesNo(st.fdb.installed), st.fdb.version and (" " .. st.fdb.version) or "")
     D.Print("Polestar Codex: %s%s", YesNo(st.codex.installed), st.codex.version and (" " .. st.codex.version) or "")
     D.Print("index: %s%s, %d mobs", idx, idx == "building" and format(" %d%% (%s)", math.floor((prog or 0) * 100), note or "") or note and (" (" .. note .. ")") or "", I.Count())

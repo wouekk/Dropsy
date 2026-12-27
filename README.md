@@ -11,6 +11,7 @@
 - **Alerts** when a mob with valuable drops is near, with its value per kill and best drops.
 - **Tooltips and nameplate badges** with the value per kill.
 - **A window** with the mobs worth farming in your zone, what is nearby, and a search for mobs and items. Sort by value, price, drop chance, rarity, selling speed, level or name.
+- **Three modes.** Luxury looks for drops worth a lot, however rare. Sweat looks for steady gold per hour. Mixed counts both.
 - **Follow a mob** to be told whenever it appears, and set a waypoint to it.
 
 Dropsy does not record your loot. Its drop data comes from other addons.
@@ -35,6 +36,7 @@ You need ForeverDB or the Polestar Codex for drop data. The others are optional.
 | `/dropsy find <name>` | Search a mob or item |
 | `/dropsy follow [name]` | Follow a mob, your target if you give no name |
 | `/dropsy following` | Followed mobs |
+| `/dropsy mode <name>` | `luxury`, `sweat` or `mixed` |
 | `/dropsy options` | Settings |
 | `/dropsy status` | What data is loaded |
 | `/dropsy test` and `/dropsy test clear` | Add and remove made-up mobs |

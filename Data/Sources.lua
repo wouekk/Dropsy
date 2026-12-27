@@ -16,6 +16,8 @@
 --        spw["c"..npcID] = { { mapID, x, y, ... }, ... }       the same in world coordinates
 --        inst[mapID]  = { n = name, b = { { n = { npcID, ... }, i = { itemID, ... } }, ... }, r = { npcID, ... } }
 --                       dungeons and raids: bosses with their loot, rares
+--        skin[itemID] = { npcID, chance, ... }   what skinning gives, chance per 10000
+--        gold[npcID]  = { average copper per kill, smallest, largest, kills }
 --        meta         = build date, hash, counts
 --      ForeverDB_Full (global ForeverDBFull, optional): larger extra tables
 --
@@ -240,6 +242,51 @@ function FDB.EachPlace(id, fn)
     end
 end
 
+-- How many places it stands at, 0 when nobody knows
+function FDB.Spots(id)
+    local g = FDBGlobal()
+    local key, n = "c" .. id, 0
+    local world = g and type(g.spw) == "table" and g.spw[key]
+    if type(world) == "table" then
+        for _, spot in pairs(world) do          -- { mapID, x, y, x, y, ... }
+            if type(spot) == "table" then n = n + floor((#spot - 1) / 2) end
+        end
+    end
+    local onMap = n == 0 and g and type(g.spm) == "table" and g.spm[key]
+    if type(onMap) == "table" then
+        for _, xy in pairs(onMap) do
+            if type(xy) == "table" then n = n + floor(#xy / 2) end
+        end
+    end
+    return n
+end
+
+-- fn(npcID, average copper per kill) from at least 5 looted corpses
+function FDB.EachCoin(fn)
+    local g = FDBGlobal()
+    if not (g and type(g.gold) == "table") then return end
+    for id, r in pairs(g.gold) do
+        id = tonumber(id)
+        local coin, kills = type(r) == "table" and tonumber(r[1]), type(r) == "table" and tonumber(r[4])
+        if id and coin and coin >= 1 and kills and kills >= 5 then fn(id, floor(coin)) end
+    end
+end
+
+-- fn(itemID, npcID, basis points) for every skin
+function FDB.EachSkin(fn)
+    local g = FDBGlobal()
+    if not (g and type(g.skin) == "table") then return end
+    for itemID, row in pairs(g.skin) do
+        itemID = tonumber(itemID)
+        if itemID and type(row) == "table" then
+            for k = 1, #row - 1, 2 do
+                local npc, bp = tonumber(row[k]), tonumber(row[k + 1])
+                if npc and bp and bp >= 1 then fn(itemID, npc, floor(bp > 10000 and 10000 or bp)) end
+            end
+        end
+    end
+end
+
 -- Dungeons and raids: fn(mapID, name, bosses, rares)
 -- bosses = { { n = { npcID, ... }, i = { itemID, ... } }, ... }
 function FDB.EachInstance(fn)
@@ -358,9 +405,11 @@ function CX.Npc(id)
     if not ok or type(rec) ~= "table" or type(rec.name) ~= "string" then return nil end
     local flags = (rec.elite and S.ELITE or 0) + (rec.rare and S.RARE or 0) + (rec.boss and S.BOSS or 0)
     local maps
+    local spots = 0
     if type(rec.spawns) == "table" then
         for _, sp in ipairs(rec.spawns) do
             if type(sp) == "table" and type(sp.map) == "number" then
+                spots = spots + 1
                 maps = maps or {}
                 maps[sp.map] = true
             end
@@ -368,7 +417,7 @@ function CX.Npc(id)
     end
     return {
         name = rec.name, minLv = tonumber(rec.level), maxLv = tonumber(rec.levelMax) or tonumber(rec.level),
-        rank = flags, instance = type(rec.instance) == "string" and rec.instance or nil, maps = maps,
+        rank = flags, instance = type(rec.instance) == "string" and rec.instance or nil, maps = maps, spots = spots,
     }
 end
 

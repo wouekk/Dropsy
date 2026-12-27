@@ -30,10 +30,18 @@
 --  without a source that should be there (its addon did not load) is saved as
 --  incomplete, never replaces a complete one, and is built again at next login.
 --
+--  Common drops (grey and white items that are no material) are kept apart from
+--  the valuable ones, with coin, skins and the number of spawn points. Only the
+--  modes Sweat and Mixed see them: in Luxury a mob that has nothing else does
+--  not exist, so switching the mode needs no new index.
+--
 --    I.Ready() -> there is an index to look things up in (maybe an old one)
 --    I.State() -> "ready" | "building" | "waiting" | "nosource" | "error", progress, note
 --    I.ByName(name) -> { npcID, ... } | nil     (plain names only)
---    I.Mob(npcID) -> { n, l1, l2, r, i, m, d } | nil
+--    I.Mob(npcID) -> { n, l1, l2, r, i, m, d, w, s, g, k } | nil
+--        d = valuable drops, w = common drops, s = skins (all packed),
+--        g = coin per kill, k = spawn points
+--    I.EachDrop(mob, fn(packed))   d, and w in Sweat and Mixed
 --    I.MapMobs(uiMap) / I.InstanceMobs(instanceMapID) -> { npcID, ... }
 --    I.Item(itemID) -> { n, q, c, s } | nil
 --    I.Unpack(v) -> itemID, chance (0..1, 0 = unknown), trust
@@ -51,7 +59,7 @@ D.Index = I
 local type, pairs, ipairs, next, pcall, tonumber, tostring = type, pairs, ipairs, next, pcall, tonumber, tostring
 local floor, abs, wipe, tsort = math.floor, math.abs, wipe or function(t) for k in pairs(t) do t[k] = nil end return t end, table.sort
 
-I.VERSION = 4            -- bump when the index layout or filter changes
+I.VERSION = 5            -- bump when the index layout or filter changes
 local SURE_DROPS, SURE_CORPSES = 5, 20
 local MAX_GEAR = 15      -- pieces per kill; Onyxia, the richest real one, adds up to 11
 local BUDGET_MS = 6      -- per frame out of combat
@@ -106,6 +114,13 @@ local function Indexable(quality, classID)
 end
 I.Indexable = Indexable
 
+-- A common drop: grey or white and nothing of the above. Quest items too, the
+-- few that a vendor buys are ordinary loot (Evil Bat Eye).
+local LOW_BP = 100       -- under 1% it is no steady income
+local function Common(quality, classID)
+    return (quality == 0 or quality == 1) and not Indexable(quality, classID)
+end
+
 -- The game's own answer, nil when it does not know the item (yet)
 local function GameQuality(itemID)
     if not (C_Item and C_Item.GetItemQualityByID) then return nil end
@@ -123,7 +138,13 @@ local function AddTo(map, key, npc)
     l[#l + 1] = npc
 end
 
+local derivedFor             -- were the common drops visible?
+local function Visible(m)
+    return D.Steady() or not (m.w or m.s or m.g) or #m.d > 0
+end
+
 local function DeriveOne(npc, m)
+    if not Visible(m) then return end
     local k = D.NameKey(m.n)
     if k then AddTo(byName, k, npc) end
     if type(m.m) == "table" then
@@ -133,10 +154,16 @@ local function DeriveOne(npc, m)
 end
 
 local function Derive()
+    derivedFor = D.Steady()
     wipe(byName); wipe(byMap); wipe(byInst); wipe(itemSources)
     if mobs then for npc, m in pairs(mobs) do DeriveOne(npc, m) end end
     for npc, m in pairs(testMobs) do DeriveOne(npc, m) end
 end
+
+-- The mode was switched: other mobs exist now
+D.On("OPTIONS_CHANGED", function()
+    if derivedFor ~= nil and derivedFor ~= D.Steady() then Derive() end
+end)
 
 -------------------------------------------------------------------------------
 --  Queries
@@ -145,7 +172,16 @@ function I.Ready() return mobs ~= nil or next(testMobs) ~= nil end
 function I.State() return state, progress, stateNote end
 
 function I.Mob(npc) return testMobs[npc] or (mobs and mobs[npc]) end
-function I.Item(itemID) return testItems[itemID] or (items and items[itemID]) end
+function I.Item(itemID)
+    local it = testItems[itemID] or (items and items[itemID])
+    if it and it.w and not D.Steady() then return nil end
+    return it
+end
+
+function I.EachDrop(m, fn)
+    if type(m.d) == "table" then for _, v in ipairs(m.d) do fn(v) end end
+    if D.Steady() and type(m.w) == "table" then for _, v in ipairs(m.w) do fn(v) end end
+end
 
 function I.ByName(name)
     local k = D.NameKey(name)
@@ -160,17 +196,18 @@ function I.IsTest(npc) return testMobs[npc] ~= nil end
 function I.EachMob(fn)
     for npc, m in pairs(testMobs) do if fn(npc, m) == false then return end end
     if not mobs then return end
-    for npc, m in pairs(mobs) do if fn(npc, m) == false then return end end
+    for npc, m in pairs(mobs) do if Visible(m) and fn(npc, m) == false then return end end
 end
 
 function I.EachItem(fn)
-    for id, it in pairs(testItems) do fn(id, it) end
-    if items then for id, it in pairs(items) do if not testItems[id] then fn(id, it) end end end
+    local all = D.Steady()
+    for id, it in pairs(testItems) do if all or not it.w then fn(id, it) end end
+    if items then for id, it in pairs(items) do if (all or not it.w) and not testItems[id] then fn(id, it) end end end
 end
 
 function I.Count()
     local n = 0
-    if mobs then for _ in pairs(mobs) do n = n + 1 end end
+    if mobs then for _, m in pairs(mobs) do if Visible(m) then n = n + 1 end end end
     return n
 end
 
@@ -181,19 +218,22 @@ function I.ItemSources(itemID)
     if list then return list end
     list = {}
     local from, to = itemID * 65536, (itemID + 1) * 65536
+    local all = D.Steady()
+    local function look(npc, d)
+        if type(d) ~= "table" then return end
+        for i = 1, #d do
+            local v = d[i]
+            if v >= from and v < to then
+                local _, p, trust = Unpack(v)
+                list[#list + 1] = { npc = npc, p = p, trust = trust }
+                return                              -- an item is listed once per mob
+            end
+        end
+    end
     local function walk(set)
         for npc, m in pairs(set) do
-            local d = m.d
-            if type(d) == "table" then
-                for i = 1, #d do
-                    local v = d[i]
-                    if v >= from and v < to then
-                        local _, p, trust = Unpack(v)
-                        list[#list + 1] = { npc = npc, p = p, trust = trust }
-                        break                       -- an item is listed once per mob
-                    end
-                end
-            end
+            look(npc, m.d)
+            if all then look(npc, m.w) end
         end
     end
     walk(testMobs)
@@ -419,7 +459,7 @@ local function Build()
             local base = S.FDB.Drops()
             for i, itemID in ipairs(rows) do
                 local m = Meta(itemID)
-                if Indexable(m.q, m.c) then
+                if Indexable(m.q, m.c) or Common(m.q, m.c) then
                     local known
                     if full then
                         known = {}
@@ -447,7 +487,7 @@ local function Build()
         for i, it in ipairs(ids) do
             local itemID = it[1]
             local m = Meta(itemID, it[2], it[3])
-            if Indexable(m.q, m.c) then
+            if Indexable(m.q, m.c) or Common(m.q, m.c) then
                 S.Codex.EachItemDrop(itemID, function(npc, bp, trust)
                     local w = weak[PairKey(npc, itemID)]
                     if w then
@@ -504,6 +544,24 @@ local function Build()
         end)
     end
 
+    -- Skins and coin; a mob can have nothing but these
+    local skins, coin = {}, {}
+    if useFDB then
+        S.FDB.EachSkin(function(itemID, npc, bp)
+            if bp < LOW_BP then return end
+            local m = Meta(itemID)
+            if m.q == 0 or m.c == 12 then return end
+            local l = skins[npc]
+            if not l then l = {}; skins[npc] = l end
+            l[#l + 1] = Pack(itemID, bp, S.TRUST_ESTIMATE)
+            tmp[npc] = tmp[npc] or {}
+        end)
+        S.FDB.EachCoin(function(npc, copper)
+            coin[npc] = copper
+            tmp[npc] = tmp[npc] or {}
+        end)
+    end
+
     -- 5) Mob facts: name and levels (ForeverDB, else Codex), rank and zones
     --    (what either knows), instance (Codex, else ForeverDB); then the records
     local outMobs, outItems = {}, {}
@@ -543,26 +601,34 @@ local function Build()
             local _, p, trust = Unpack(v)
             if Gear(itemID, p, trust) then gear = gear + p end
         end
-        local d = {}
+        local d, w = {}, {}
         for itemID, v in pairs(row) do
+            local m = meta[itemID]
+            local low = m and Common(m.q, m.c)
             if gear > MAX_GEAR then
                 local _, p, trust = Unpack(v)
                 if Gear(itemID, p, trust) then v = Pack(itemID, 0, S.TRUST_UNKNOWN) end
             end
-            d[#d + 1] = v
-            local m = meta[itemID]
-            if m and not outItems[itemID] then outItems[itemID] = { n = m.n, q = m.q, c = m.c, s = m.s } end
+            local _, p = Unpack(v)
+            if not low then d[#d + 1] = v elseif p * 10000 >= LOW_BP then w[#w + 1] = v end
+            if m and not outItems[itemID] and (not low or p * 10000 >= LOW_BP) then
+                outItems[itemID] = { n = m.n, q = m.q, c = m.c, s = m.s, w = low or nil }
+            end
         end
+        local spots = useFDB and S.FDB.Spots(npc) or 0
+        if spots == 0 and cx then spots = cx.spots or 0 end
         local mob = {
             n = name, l1 = l1, l2 = l2 ~= l1 and l2 or nil, r = (rank and rank > 0) and rank or nil,
             i = inst, m = #maps > 0 and maps or nil, d = d,
+            w = #w > 0 and w or nil, s = skins[npc], g = coin[npc], k = spots > 0 and spots or nil,
         }
         if not name then                     -- I.Learn and AskNames find the real one
             unnamed = unnamed + 1
             mob.u = true
             mob.n = inst and bossOf[npc] and ("Boss " .. bossOf[npc] .. ", " .. (names[inst] or "raid")) or ("Mob " .. npc)
         end
-        outMobs[npc] = mob
+        -- neither valuable nor steady, or only coin on a mob nobody can name or place
+        if #d > 0 or w[1] or name and (skins[npc] or coin[npc]) then outMobs[npc] = mob end
         if done % 100 == 0 then progress = 0.8 + 0.2 * done / total; Step() end
     end
     D.Debug("%d mobs without a name", unnamed)

@@ -5,9 +5,13 @@
 --  at or above the jackpot price always counts. Grey items, coin and quest
 --  items never do.
 --
+--  In the modes Sweat and Mixed a common drop counts as well: any item with at
+--  least the chance and the price set there (steady income). Sweat counts only
+--  those, Mixed counts both kinds.
+--
 --    V.Category(itemID) -> "recipe" | "epic" | "rare" | "mat" | "green" | nil
 --    V.Quality(itemID) -> 0..5 | nil
---    V.Judge(itemID, price) -> category | nil, isJackpot
+--    V.Judge(itemID, price, chance) -> category | nil, isJackpot, is it steady income, is it valuable
 -------------------------------------------------------------------------------
 local _, ns = ...
 local D = ns.D
@@ -15,9 +19,9 @@ local D = ns.D
 local V = {}
 D.Value = V
 
-V.ORDER = { "recipe", "epic", "rare", "mat", "green" }
-V.LABEL = { recipe = "Recipe", epic = "Epic", rare = "Rare", mat = "Mat", green = "BoE green" }
-V.SHORT = { recipe = "R", epic = "E", rare = "B", mat = "M", green = "G" }
+V.ORDER = { "recipe", "epic", "rare", "mat", "green", "common" }
+V.LABEL = { recipe = "Recipe", epic = "Epic", rare = "Rare", mat = "Mat", green = "BoE green", common = "Common" }
+V.SHORT = { recipe = "R", epic = "E", rare = "B", mat = "M", green = "G", common = "C" }
 
 local CLASS_RECIPE, CLASS_TRADEGOODS, CLASS_REAGENT, CLASS_QUEST = 9, 7, 5, 12
 
@@ -49,7 +53,7 @@ function V.Category(itemID)
 end
 
 -- price: effective copper value (already liquidity-weighted) or nil
-function V.Judge(itemID, price)
+local function Valuable(itemID, price)
     local cat = V.Category(itemID)
     if not cat or type(price) ~= "number" then return nil, false end
     local P = D.P.value
@@ -62,4 +66,21 @@ function V.Judge(itemID, price)
     else floorV = P.minValue or 0 end
     if price < floorV then return nil, false end
     return cat, false
+end
+
+-- Common enough and worth picking up
+function V.IsSteady(price, p)
+    local P = D.P.steady
+    return D.Steady() and type(price) == "number" and price > 0 and price >= P.min and (p or 0) * 100 >= P.chance - 1e-6
+end
+
+function V.Judge(itemID, price, p)
+    local steady = V.IsSteady(price, p)
+    local cat, jackpot
+    if D.P.mode ~= "sweat" then cat, jackpot = Valuable(itemID, price) end
+    local valuable = cat ~= nil
+    if steady and not cat then
+        cat, jackpot = V.Category(itemID) or "common", price >= (D.P.value.jackpot or 250000)
+    end
+    return cat, jackpot or false, steady, valuable
 end

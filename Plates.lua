@@ -101,7 +101,7 @@ local function Update(unit)
     if PlainString(name) then
         local res = F.ScoreUnit(unit, nil, name)
         local followed = D.Follow.Is(name)
-        if not followed and not Sc.Worth(res, P.minValue) then Release(unit) return end
+        if not followed and not Sc.Badge(res) then Release(unit) return end
         local o = active[unit] or Acquire()
         active[unit] = o
         o.sig = nil

@@ -96,6 +96,19 @@ function O.Build(page, INNER)
         end, words), r)
     end
 
+    group("Mode")
+    local mode = row("What Dropsy looks for", "Luxury: rare drops worth a lot. Sweat: steady gold per hour. Mixed: both.")
+    keep(T.Choice(mode, { { "luxury", "Luxury" }, { "sweat", "Sweat" }, { "mixed", "Mixed" } }, 72,
+        function() return D.P.mode end, D.SetMode), mode)
+
+    group("Steady drops, for Sweat and Mixed")
+    slider("Drops worth at least", nil, "steady", "min", 0, 100, 1, 100, silver)
+    slider("Drop chance from", "Only what drops this often counts as steady.", "steady", "chance", 1, 50, 1, 1, function(v) return whole(v) .. "%" end)
+    slider("Kills per hour", "For gold per hour. Dropsy counts fewer when too few of a mob are around.", "steady", "kills", 20, 600, 10, 1, whole)
+    slider("Badge from, per kill", nil, "steady", "badge", 0, 100, 1, 100, silver)
+    switch("Count coin", "The coin a mob carries, where players have recorded it.", "steady", "coin")
+    switch("Count skins", "When this character has Skinning.", "steady", "skin")
+
     group("Prices")
     local source = row("Price source", "Prices come from TradeSkillMaster. Without it, the vendor price counts.")
     set.source = T.Drop(source, 28, function()
@@ -128,7 +141,7 @@ function O.Build(page, INNER)
     keep(T.Choice(slow, { { "off", "Full price" }, { "light", "A bit less" }, { "strict", "Strict" } }, 84,
         function() return D.P.liquidity.mode end, function(v) D.P.liquidity.mode = v; Changed() end), slow)
 
-    group("What counts as valuable")
+    group("Valuable drops, for Luxury and Mixed")
     switch("Recipes, patterns and plans", nil, "value", "recipe")
     switch("Epics", nil, "value", "epic")
     switch("Rares", nil, "value", "rare")

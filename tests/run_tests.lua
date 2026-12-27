@@ -479,6 +479,7 @@ ok("test data cleared", I.Mob(-9001) == nil)
 
 dofile("tests/fix_tests.lua")(ok, near, W, PS, TSMV)
 dofile("tests/new_tests.lua")(ok, W)
+dofile("tests/mode_tests.lua")(ok, W)
 
 W.flush()
 local reads = {}
