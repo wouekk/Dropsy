@@ -1,0 +1,8 @@
+<Bindings>
+	<Binding name="DROPSY_FOLLOW_TARGET" header="DROPSY" category="ADDONS">
+		if Dropsy and Dropsy.Follow then Dropsy.Follow.ToggleTarget() end
+	</Binding>
+	<Binding name="DROPSY_BROWSER" category="ADDONS">
+		if Dropsy then Dropsy.Fire("TOGGLE_BROWSER") end
+	</Binding>
+</Bindings>
