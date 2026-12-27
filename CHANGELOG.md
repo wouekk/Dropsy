@@ -1,5 +1,9 @@
 # Dropsy changelog
 
+## 0.8.2
+2026-12-27.
+- Clearer name for the badge sliders in Settings: "Minimum yield per kill to show the badge".
+
 ## 0.8.1
 2026-12-27.
 - Names in Korean, Chinese and Cyrillic letters show properly in every window, alert and nameplate badge, whatever language your game runs in.
