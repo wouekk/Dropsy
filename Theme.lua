@@ -115,7 +115,8 @@ function T.OnAccent(fn)
     fn(T.GetAccent())
 end
 
--- Inter has no Chinese or Korean letters; those clients keep the game's font
+-- Inter has no Chinese or Korean letters; those clients keep the game's font.
+-- Names in another alphabet than the client's: see the font families below.
 local LOCALE = D.SafeCall(GetLocale) or "enUS"
 local GAMEFONT = LOCALE == "koKR" or LOCALE == "zhCN" or LOCALE == "zhTW"
 
@@ -132,22 +133,87 @@ local function fontFor(weight, key)
     return not GAMEFONT and MEDIA .. "Fonts\\Inter-" .. weight .. ".ttf" or nil, "", true
 end
 
--- SetFont can answer false for an addon's font that does load, so the game's
--- own font goes on first and the answer is not trusted.
-local function setFont(fs, path, size, flag, shadow)
-    -- on this client a shadow only draws when a font object carries it
-    if T.HasEUI() and type(EllesmereUI.PrimeFontShadow) == "function" then
-        pcall(EllesmereUI.PrimeFontShadow, fs, shadow)
+-- A text takes a font FAMILY: the game looks at the letters in it and picks the
+-- member font for that alphabet, also when the text is secret. That way a Korean,
+-- Chinese or Russian name shows on every client. Two rules of this engine:
+-- a plain SetFont on a text pins its font for good, so texts only ever get
+-- SetFontObject; and a shadow only draws when the font object carries it.
+local ALPHABETS = { "roman", "russian", "korean", "simplifiedchinese", "traditionalchinese" }
+local GAME_FILES = {
+    russian = "Fonts\\FRIZQT___CYR.TTF", korean = "Fonts\\2002.TTF",
+    simplifiedchinese = "Fonts\\ARKai_T.ttf", traditionalchinese = "Fonts\\blei00d.TTF",
+}
+-- the alphabet this client's own language is written in
+local OWN = ({ ruRU = "russian", koKR = "korean", zhCN = "simplifiedchinese", zhTW = "traditionalchinese" })[LOCALE]
+local families, familyCount = {}, 0
+
+-- Our file over the game's. SetFont can answer false for a file the game has not
+-- read yet (fresh start), so T.RefreshFonts asks again until it says yes.
+local function dress(f)
+    if not f.path or f.loaded then return end
+    f.loaded = true
+    for _, member in ipairs(f.ours) do
+        local ok, answer = pcall(member.SetFont, member, f.path, f.size, f.flags)
+        if not ok or answer == false then f.loaded = false end
     end
-    fs:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", size, flag)
-    if path then pcall(fs.SetFont, fs, path, size, flag) end
-    fs:SetShadowOffset(shadow and 1 or 0, shadow and -1 or 0)
-    fs:SetShadowColor(0, 0, 0, shadow and 0.5 or 0)
+end
+
+-- own: a number for a text field, which gets a family of its own
+local function family(path, size, flags, shadow, own)
+    local key = table.concat({ path or "", size, flags, shadow and 1 or 0, own or "" }, "|")
+    local f = families[key]
+    if f then dress(f) end
+    if f ~= nil then return f end
+    families[key] = false
+    if not CreateFontFamily then return false end
+    local inter = path and path:find(MEDIA, 1, true) == 1       -- Inter has Cyrillic letters too
+    local members, takes = {}, {}
+    for i, a in ipairs(ALPHABETS) do
+        takes[a] = a == "roman" or a == OWN or (a == "russian" and inter)
+        members[i] = { alphabet = a, height = size, flags = flags,
+            file = (a == "roman" or a == OWN) and (STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF") or GAME_FILES[a] }
+    end
+    familyCount = familyCount + 1
+    local ok, object = pcall(CreateFontFamily, "Dropsy_Font" .. familyCount, members)
+    if not (ok and object) then return false end
+    f = { object = object, path = path, size = size, flags = flags, ours = {} }
+    local function shade(o)
+        o:SetShadowOffset(shadow and 1 or 0, shadow and -1 or 0)
+        o:SetShadowColor(0, 0, 0, shadow and 0.5 or 0)
+    end
+    shade(object)
+    for _, a in ipairs(ALPHABETS) do
+        local member = object:GetFontObjectForAlphabet(a)
+        if member then
+            shade(member)
+            if takes[a] then f.ours[#f.ours + 1] = member end
+        end
+    end
+    dress(f)
+    families[key] = f
+    return f
+end
+
+local function setFont(fs, path, size, flags, shadow, own)
+    local f = family(path, size, flags, shadow, own)
+    if not f then                                -- no families: one font for everything
+        fs:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", size, flags)
+        if path then pcall(fs.SetFont, fs, path, size, flags) end
+        fs:SetShadowOffset(shadow and 1 or 0, shadow and -1 or 0)
+        fs:SetShadowColor(0, 0, 0, shadow and 0.5 or 0)
+        return
+    end
+    -- colour and side stay the text's own; a colour can be secret, so it is only passed on
+    local r, g, b, a = fs:GetTextColor()
+    local side = fs:GetJustifyH()
+    fs:SetFontObject(f.object)
+    if side then fs:SetJustifyH(side) end
+    if r ~= nil then pcall(fs.SetTextColor, fs, r, g, b, a) end
 end
 
 local function applyFont(fs)
     local path, flag, shadow = fontFor(fs._dsWeight)
-    setFont(fs, path, fs._dsSize, flag, shadow and not fs._dsFlat)
+    setFont(fs, path, fs._dsSize, flag, shadow and not fs._dsFlat, fs._dsField)
 end
 
 -- Text over the game world (nameplate badges) keeps an outline
@@ -696,12 +762,8 @@ function T.Field(parent, width, height, hint, bare, name)
     local eb = CreateFrame("EditBox", name, parent)
     eb:SetSize(width, height)
     eb:SetAutoFocus(false)
-    if CreateFont then           -- a box without its own font object would share the chat's
-        fieldFont = fieldFont + 1
-        eb:SetFontObject(CreateFont("Dropsy_FieldFont" .. fieldFont))
-    else
-        eb:SetFontObject(ChatFontNormal)
-    end
+    fieldFont = fieldFont + 1    -- a box never shares its font object
+    eb._dsField = fieldFont
     track(eb, bare and "sub" or "body")
     T.Tint(eb, bare and "dim" or "text")
     eb:SetTextInsets(bare and 6 or 10, bare and 6 or 10, 0, 0)

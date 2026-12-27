@@ -1,5 +1,10 @@
 # Dropsy changelog
 
+## 0.8.1
+2026-12-27.
+- Names in Korean, Chinese and Cyrillic letters show properly in every window, alert and nameplate badge, whatever language your game runs in.
+- Search and following ignore capitals in Cyrillic and accented names too.
+
 ## 0.8.0
 2026-12-27.
 - Three modes, in the side column and in Settings. Luxury is Dropsy as you know it: drops worth a lot, however rare. Sweat looks for steady gold: drops that fall often, grey vendor trash and coin. Mixed counts both.

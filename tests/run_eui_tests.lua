@@ -12,13 +12,11 @@ local function font(o) return rawget(o, "_font") or {} end
 local acc = { r = 0.047, g = 0.824, b = 0.616 }
 local cfg = { font = "Fonts\\SYSTEM.TTF", outline = "", shadow = true }
 local calls, looks, accents, hides, skins = {}, {}, {}, {}, {}
-local primed = 0
 EllesmereUI = {
     GetAccentColor = function() return acc.r, acc.g, acc.b end,
     GetFontPath = function(key) if key == "nameplates" and cfg.npFont then return cfg.npFont end return cfg.font end,
     GetFontOutlineFlag = function() return cfg.outline end,
     GetFontUseShadow = function() return cfg.shadow end,
-    PrimeFontShadow = function() primed = primed + 1 end,
     RegAccent = function(e) accents[#accents + 1] = e.fn end,
     RegisterOnHide = function(self, fn) assert(self == EllesmereUI); hides[#hides + 1] = fn end,
     RegisterSkin = function(name, fn) skins[name] = fn; return true end,
@@ -79,7 +77,9 @@ D.P.euiFont = true
 cfg.font, cfg.outline, cfg.shadow = "Fonts\\OTHER.TTF", "OUTLINE, SLUG", false
 hides[1]()
 ok("EUI's font, outline and shadow", font(win.title)[1] == cfg.font and font(win.title)[3] == "OUTLINE, SLUG")
-ok("shadow handled through EUI", primed > 0)
+ok("no shadow when EUI has none", rawget(win.title, "_shadow") == 0, rawget(win.title, "_shadow"))
+win.title:SetText("\208\152\208\178\208\176\208\189")
+ok("a Cyrillic name leaves EUI's font for the game's", font(win.title)[1] == "Fonts\\FRIZQT___CYR.TTF", font(win.title)[1])
 D.Plates.Update("nameplate1")
 ok("badge in EUI's nameplate font", font(badge().text)[1] == cfg.npFont, font(badge().text)[1])
 

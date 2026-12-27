@@ -381,10 +381,31 @@ function D.FormatAgo(t)
     return format("%dd ago", floor(d / 86400))
 end
 
--- Mob names are matched case-insensitively with collapsed whitespace.
+-- string.lower only knows A to Z. This also does Cyrillic and accented Latin
+-- letters, so a search in small letters finds those names too. Korean and
+-- Chinese have no capitals.
+local SMALL = {}
+do
+    local function utf8(c) return string.char(192 + floor(c / 64), 128 + c % 64) end
+    local function pair(big, small) SMALL[utf8(big)] = utf8(small) end
+    for c = 0x410, 0x42F do pair(c, c + 32) end                          -- Cyrillic
+    for c = 0x400, 0x40F do pair(c, c + 80) end
+    pair(0x490, 0x491)                                                    -- Ukrainian G
+    for c = 0xC0, 0xDE do if c ~= 0xD7 then pair(c, c + 32) end end       -- accented Latin
+end
+
+function D.Lower(s)
+    s = s:lower()
+    if s:find("[\195\208\210]") then s = s:gsub("[\195\208\210][\128-\191]", SMALL) end
+    return s
+end
+
+-- Mob names are matched case-insensitively with collapsed whitespace. Spaces are
+-- spelled out: on some systems %s also matches byte 160, half of a letter in
+-- Cyrillic, Korean and Chinese.
 function D.NameKey(name)
     if type(name) ~= "string" or IsSecret(name) then return nil end
-    name = lower(name):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")
+    name = D.Lower(name):gsub("[ \t\r\n]+", " "):gsub("^ ", ""):gsub(" $", "")
     if name == "" then return nil end
     return name
 end
@@ -409,7 +430,7 @@ local HELP = {
 
 local function SlashHandler(msg)
     msg = msg or ""
-    local cmd, rest = msg:match("^%s*(%S*)%s*(.-)%s*$")
+    local cmd, rest = msg:match("^ *([^ ]*) *(.-) *$")
     cmd = lower(cmd or "")
     if cmd == "" or cmd == "browser" or cmd == "show" then
         D.Fire("TOGGLE_BROWSER")

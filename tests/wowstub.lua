@@ -77,6 +77,34 @@ function W.flush()
     end
 end
 
+-- the engine's font families: one member per string, chosen by its letters; a plain SetFont pins the text
+FAM = { made = 0, pinned = {}, failfirst = {} }
+local ORDER = { "roman", "russian", "korean", "simplifiedchinese", "traditionalchinese" }
+function FAM.alphabet(t)
+  t = tostring(t or "")
+  for a, b, c in t:gmatch("([\227-\237])([\128-\191])([\128-\191])") do
+    local cp = (a:byte() - 224) * 4096 + (b:byte() - 128) * 64 + c:byte() - 128
+    if cp >= 0xAC00 and cp <= 0xD7A3 then return "korean" elseif cp >= 0x4E00 and cp <= 0x9FFF then return "simplifiedchinese" end
+  end
+  if t:find("[\208-\211][\128-\191]") then return "russian" end
+  return "roman"
+end
+local function obj(file, size, flags)
+  return { file = file, size = size, flags = flags, a = 0, SetFont = function(o, f, s, fl)
+    if FAM.failfirst[f] and FAM.failfirst[f] > 0 then FAM.failfirst[f] = FAM.failfirst[f] - 1; return false end
+    o.file, o.size, o.flags = f, s, fl; return true end,
+    SetShadowOffset = function(o, x) o.x = x end, SetShadowColor = function(o, _, _, _, a) o.a = a end }
+end
+function CreateFontFamily(name, members)
+  assert(not _G[name], "font name used twice: " .. name)
+  FAM.made = FAM.made + 1
+  local f = obj(); f.m = {}; _G[name] = f
+  for _, m in ipairs(members) do assert(type(m.file) == "string" and m.height > 0 and type(m.flags) == "string"); f.m[m.alphabet] = obj(m.file, m.height, m.flags) end
+  for _, a in ipairs(ORDER) do assert(f.m[a], a) end
+  f.GetFontObjectForAlphabet = function(_, a) return f.m[a] end
+  return f
+end
+
 -- frames: a permissive object model
 local Frame = {}
 local function new(kind, name, parent)
@@ -95,9 +123,11 @@ local methods = {
     SetShown = function(self, v) if v then self:Show() else self:Hide() end end,
     IsShown = function(self) return self._shown end,
     IsVisible = function(self) return self._shown end,
-    SetText = function(self, t) self._text = t end,
+    SetText = function(self, t) self._text = t; if self._object and self._object.m then self:SetFontObject(self._object) end end,
     GetText = function(self) return self._text or "" end,
-    SetFont = function(self, path, size, flags) self._font = { path, size, flags }; return true end,
+    -- like the client: a plain SetFont pins a text's font, no family can change it later
+    SetFont = function(self, path, size, flags) self._font = { path, size, flags }; self._pinned = true; return true end,
+    SetFontObject = function(self, o) self._object = o; if o.m and not self._pinned then local r = o.m[FAM.alphabet(self._text)]; self._font = { r.file, r.size, r.flags }; self._shadow = r.a end end,
     GetFont = function(self) if self._font then return self._font[1], self._font[2], self._font[3] end return "Fonts\\FRIZQT__.TTF", 12, "" end,
     SetTextColor = function(self, r, g, b, a) self._color = { r, g, b, a or 1 } end,
     GetTextColor = function(self) local c = self._color or { 1, 1, 1, 1 }; return c[1], c[2], c[3], c[4] end,

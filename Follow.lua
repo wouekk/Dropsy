@@ -126,6 +126,16 @@ function Fo.ToggleTarget()
     return nil
 end
 
+-- Lists from before 0.8.1 kept capitals outside A to Z in their keys
+D.On("DB_READY", function()
+    local s, moved = Store(), {}
+    for k, e in pairs(s) do
+        local new = D.NameKey(e.name)
+        if new and new ~= k and new == D.NameKey(k) then moved[k] = new end
+    end
+    for k, new in pairs(moved) do s[k], s[new] = nil, s[new] or s[k] end
+end)
+
 -- Names stored as they were typed (before 0.6.1, or before the index was there)
 D.On("INDEX_READY", function()
     if not D.Index.Ready() then return end

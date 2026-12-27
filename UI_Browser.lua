@@ -13,7 +13,7 @@ local T, I, Sc, F, Pr, S, Dt, Fo, V = D.Theme, D.Index, D.Score, D.Fmt, D.Prices
 local B = {}
 D.Browser = B
 
-local ipairs, type, format, lower, tsort, floor = ipairs, type, string.format, string.lower, table.sort, math.floor
+local ipairs, type, format, lower, tsort, floor = ipairs, type, string.format, D.Lower, table.sort, math.floor
 
 local W, H, SIDE, HEAD, PAD = 920, 580, 184, 78, T.PAD
 local INNER = W - SIDE - PAD * 2
