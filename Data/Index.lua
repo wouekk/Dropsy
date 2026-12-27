@@ -46,6 +46,8 @@
 --    I.Item(itemID) -> { n, q, c, s } | nil
 --    I.Unpack(v) -> itemID, chance (0..1, 0 = unknown), trust
 --    I.ItemSources(itemID) -> { { npc, p, trust }, ... }   (looked up on first use)
+--    I.BestSource(itemID) -> npcID, chance, how many mobs drop it | nil
+--    I.Serial() -> changes with every change of what is in the index
 --    I.InstanceName(instanceMapID) -> name | nil
 --    I.EachMob(fn(npcID, mob)), I.EachItem(fn(itemID, item))
 -------------------------------------------------------------------------------
@@ -62,7 +64,7 @@ local floor, abs, wipe, tsort = math.floor, math.abs, wipe or function(t) for k 
 I.VERSION = 5            -- bump when the index layout or filter changes
 local SURE_DROPS, SURE_CORPSES = 5, 20
 local MAX_GEAR = 15      -- pieces per kill; Onyxia, the richest real one, adds up to 11
-local BUDGET_MS = 6      -- per frame out of combat
+local BUDGET_MS = 4      -- per frame out of combat
 local BUDGET_COMBAT_MS = 2
 
 -- live tables (from the cache or a fresh build)
@@ -139,13 +141,47 @@ local function AddTo(map, key, npc)
 end
 
 local derivedFor             -- were the common drops visible?
+local serial = 0
+local bestNpc, bestP, bestN  -- [itemID] = its best mob, that chance, how many mobs; nil until known
+
+-- For item tooltips: once through all drops, a few milliseconds per frame
+local function FindBest()
+    local npcOf, pOf, nOf = {}, {}, {}
+    local all = D.Steady()
+    local function look(npc, d)
+        if type(d) ~= "table" then return end
+        for i = 1, #d do
+            local id, p = Unpack(d[i])
+            local was = npcOf[id]
+            nOf[id] = (nOf[id] or 0) + 1
+            if not was or p > pOf[id] or p == pOf[id] and npc < was then npcOf[id], pOf[id] = npc, p end
+        end
+    end
+    for _, set in ipairs({ testMobs, mobs or {} }) do
+        for npc, m in pairs(set) do
+            look(npc, m.d)
+            if all then look(npc, m.w) end
+            D.Step()
+        end
+    end
+    return npcOf, pOf, nOf
+end
 local function Visible(m)
     return D.Steady() or not (m.w or m.s or m.g) or #m.d > 0
 end
 
+-- Kept, as every name is asked for again each time (the build does it in small steps)
+local keys = {}
+local function KeyOf(name)
+    if name == nil then return nil end
+    local k = keys[name]
+    if k == nil then k = D.NameKey(name) or false; keys[name] = k end
+    return k or nil
+end
+
 local function DeriveOne(npc, m)
     if not Visible(m) then return end
-    local k = D.NameKey(m.n)
+    local k = KeyOf(m.n)
     if k then AddTo(byName, k, npc) end
     if type(m.m) == "table" then
         for _, map in ipairs(m.m) do AddTo(byMap, map, npc) end
@@ -154,10 +190,12 @@ local function DeriveOne(npc, m)
 end
 
 local function Derive()
-    derivedFor = D.Steady()
+    derivedFor, serial = D.Steady(), serial + 1
     wipe(byName); wipe(byMap); wipe(byInst); wipe(itemSources)
     if mobs then for npc, m in pairs(mobs) do DeriveOne(npc, m) end end
     for npc, m in pairs(testMobs) do DeriveOne(npc, m) end
+    bestNpc, bestP, bestN = nil, nil, nil
+    D.Job("item sources", FindBest, function(npcs, chances, counts) bestNpc, bestP, bestN = npcs, chances, counts end)
 end
 
 -- The mode was switched: other mobs exist now
@@ -169,6 +207,7 @@ end)
 --  Queries
 -------------------------------------------------------------------------------
 function I.Ready() return mobs ~= nil or next(testMobs) ~= nil end
+function I.Serial() return serial end
 function I.State() return state, progress, stateNote end
 
 function I.Mob(npc) return testMobs[npc] or (mobs and mobs[npc]) end
@@ -246,6 +285,13 @@ function I.ItemSources(itemID)
     return list
 end
 
+-- The most likely mob; of equals, or without any known rate, the lowest id
+function I.BestSource(itemID)
+    if bestNpc then return bestNpc[itemID], bestP[itemID], bestN[itemID] end
+    local s = I.ItemSources(itemID)
+    if s[1] then return s[1].npc, s[1].p, #s end
+end
+
 -------------------------------------------------------------------------------
 --  Mobs no database has a name for (new Forever bosses): they are indexed under
 --  a stand-in name, and the game is asked for the real one.
@@ -280,20 +326,22 @@ local nameSerial = 0
 local function AskNames()
     nameSerial = nameSerial + 1
     local serial = nameSerial
-    local function try()
-        if serial ~= nameSerial or not mobs then return 0 end
-        local open, found = 0, false
+    local function ask()
+        local names = {}
         for npc, m in pairs(mobs) do
-            if m.u then
-                local name = GameName(npc)
-                if name and Rename(npc, name) then found = true else open = open + 1 end
-            end
+            if m.u then names[npc] = GameName(npc); D.Step() end
         end
-        if found then
-            Derive()
-            D.Fire("INDEX_READY")
-        end
-        return open
+        return names
+    end
+    local function learn(names)
+        local found = false
+        for npc, name in pairs(names) do if Rename(npc, name) then found = true end end
+        if not found then return end
+        Derive()
+        D.Fire("INDEX_READY")
+    end
+    local function try()
+        if serial == nameSerial and mobs then D.Job("mob names", ask, learn) end
     end
     -- the first question makes the client fetch the name, a later one gets it
     for _, s in ipairs({ 1, 5, 20 }) do C_Timer.After(s, try) end
@@ -468,7 +516,7 @@ local function Build()
                     end
                     AddRow(itemID, S.FDB.Drops(full)[itemID], known)
                 end
-                if i % 50 == 0 then progress = from + share * i / #rows; Step() end
+                if i % 10 == 0 then progress = from + share * i / #rows; Step() end
             end
         end
         AddAll(false, 0, useFull and 0.2 or 0.4)
@@ -503,7 +551,7 @@ local function Build()
                     Put(npc, itemID, bp, trust)
                 end)
             end
-            if i % 40 == 0 then progress = 0.4 + 0.4 * i / #ids; Step() end
+            if i % 10 == 0 then progress = 0.4 + 0.4 * i / #ids; Step() end
         end
     end
 
@@ -541,13 +589,17 @@ local function Build()
                 end
             end
             for _, npc in ipairs(rares) do instOf[npc] = instOf[npc] or id end
+            Step()
         end)
     end
 
     -- Skins and coin; a mob can have nothing but these
     local skins, coin = {}, {}
     if useFDB then
+        local n = 0
         S.FDB.EachSkin(function(itemID, npc, bp)
+            n = n + 1
+            if n % 200 == 0 then Step() end
             if bp < LOW_BP then return end
             local m = Meta(itemID)
             if m.q == 0 or m.c == 12 then return end
@@ -557,6 +609,8 @@ local function Build()
             tmp[npc] = tmp[npc] or {}
         end)
         S.FDB.EachCoin(function(npc, copper)
+            n = n + 1
+            if n % 200 == 0 then Step() end
             coin[npc] = copper
             tmp[npc] = tmp[npc] or {}
         end)
@@ -567,6 +621,7 @@ local function Build()
     local outMobs, outItems = {}, {}
     local total, done, unnamed = 0, 0, 0
     for _ in pairs(tmp) do total = total + 1 end
+    Step()
     for npc, row in pairs(tmp) do
         done = done + 1
         local name, l1, l2, rank = nil, nil, nil, 0
@@ -627,9 +682,10 @@ local function Build()
             mob.u = true
             mob.n = inst and bossOf[npc] and ("Boss " .. bossOf[npc] .. ", " .. (names[inst] or "raid")) or ("Mob " .. npc)
         end
+        KeyOf(mob.n)
         -- neither valuable nor steady, or only coin on a mob nobody can name or place
         if #d > 0 or w[1] or name and (skins[npc] or coin[npc]) then outMobs[npc] = mob end
-        if done % 100 == 0 then progress = 0.8 + 0.2 * done / total; Step() end
+        if done % 10 == 0 then progress = 0.8 + 0.2 * done / total; Step() end
     end
     D.Debug("%d mobs without a name", unnamed)
     return outMobs, outItems, nPairs, names
@@ -737,6 +793,14 @@ function I.Load()
         -- Another version: keep using the old index while the new one builds.
         state = "waiting"
         D.Fire("INDEX_READY")
+    end
+    -- Reading ForeverDB takes half a second in one go. The loading screen still
+    -- covers that now, a moment later it would stop the game. In combat the
+    -- game loads no addons, then the build does it afterwards.
+    if not InCombatLockdown() then
+        local want = NewJob()
+        if want.fdb then S.FDB.Load() end
+        if want.full then S.FDB.LoadFull() end
     end
     C_Timer.After(4, I.Rebuild)
 end

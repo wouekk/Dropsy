@@ -2,7 +2,7 @@
 ## Title: |cffffd100Drop|rsy
 ## Notes: Real-time loot detector: the valuable drops (recipes, epics, rares, crafting mats) of any mob, priced with TSM and weighted by how fast they sell.
 ## Author: Marcin W
-## Version: 0.8.3
+## Version: 0.8.4
 ## OptionalDeps: ForeverDB, Polestar, Polestar_Codex, TradeSkillMaster, EllesmereUI, TomTom
 ## SavedVariables: DropsyDB
 ## IconTexture: Interface\AddOns\Dropsy\Media\Icon

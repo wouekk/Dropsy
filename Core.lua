@@ -148,6 +148,96 @@ function D.Fire(msg, ...)
 end
 
 -------------------------------------------------------------------------------
+--  Work in small slices, so that nothing big ever sits in one frame.
+--  D.Job(key, fn, done)  runs fn and then done(what fn returned). Whatever fits
+--                        into this frame runs at once, the rest in the next ones.
+--                        A new job with the same key takes the old one's place.
+--  D.StopJob(key) ; D.Busy(key)
+--  D.Step()              called often inside fn: the place where it can pause.
+--                        Outside a job it does nothing, so the same functions
+--                        also run in one go. Never call it inside a pcall or
+--                        D.Fire: Lua can't pause there.
+-------------------------------------------------------------------------------
+D.SLICE, D.SLICE_COMBAT = 4, 1.5         -- milliseconds per frame, all jobs together
+local jobs, running = {}, nil            -- { key, co, done }
+local frameAt, spent, sliceEnd = nil, 0, 0
+local worker = CreateFrame("Frame")
+worker:Hide()
+
+local function Clock() return debugprofilestop and debugprofilestop() or GetTime() * 1000 end
+
+function D.Step()
+    if running and coroutine.running() == running and Clock() >= sliceEnd then coroutine.yield() end
+end
+
+local function JobAt(key)
+    for i, j in ipairs(jobs) do if j.key == key then return i, j end end
+end
+function D.Busy(key) return JobAt(key) ~= nil end
+function D.StopJob(key)
+    local i = JobAt(key)
+    if i then table.remove(jobs, i) end
+end
+
+-- One slice of a job
+local function Slice(job, budget)
+    local start = Clock()
+    sliceEnd = start + budget - spent
+    running = job.co
+    local ok, a, b, c = coroutine.resume(job.co)
+    running = nil
+    spent = spent + Clock() - start
+    if ok and coroutine.status(job.co) ~= "dead" then return end
+    local i, now = JobAt(job.key)
+    if now ~= job then return end                  -- stopped or replaced from inside
+    table.remove(jobs, i)
+    if not ok then D.Error(job.key, a) return end
+    if job.done then
+        ok, a = pcall(job.done, a, b, c)
+        if not ok then D.Error(job.key, a) end
+    end
+end
+
+local function Budget() return InCombatLockdown() and D.SLICE_COMBAT or D.SLICE end
+
+worker:SetScript("OnUpdate", function()
+    frameAt, spent = GetTime(), 0
+    local budget = Budget()
+    while jobs[1] and spent < budget do Slice(jobs[1], budget) end
+    if not jobs[1] then worker:Hide() end
+end)
+
+function D.Job(key, fn, done)
+    D.StopJob(key)
+    local job = { key = key, co = coroutine.create(fn), done = done }
+    jobs[#jobs + 1] = job
+    if frameAt ~= GetTime() then frameAt, spent = GetTime(), 0 end
+    local budget = Budget()
+    if not running and jobs[1] == job and spent < budget then Slice(job, budget) end
+    if jobs[1] then worker:Show() end
+end
+
+-- table.sort can't pause. The same result: a merge sort, less(a, b) as there.
+function D.Sort(list, less)
+    local n, from, to, width = #list, list, {}, 1
+    while width < n do
+        for lo = 1, n, width * 2 do
+            local mid, hi = lo + width, lo + width * 2
+            local a, b = lo, mid
+            local aEnd, bEnd = mid <= n and mid or n + 1, hi <= n and hi or n + 1
+            for k = lo, bEnd - 1 do
+                if a < aEnd and (b >= bEnd or not less(from[b], from[a])) then to[k] = from[a]; a = a + 1
+                else to[k] = from[b]; b = b + 1 end
+                if k % 64 == 0 then D.Step() end
+            end
+        end
+        from, to, width = to, from, width * 2
+    end
+    if from ~= list then for i = 1, n do list[i] = from[i] end end
+    return list
+end
+
+-------------------------------------------------------------------------------
 --  Combat lockdown helper: loading data addons (LoadAddOn) and the index
 --  build are never started in combat. The same job asked for several times in
 --  one fight runs once after it (key: names a job whose fn is a new closure).

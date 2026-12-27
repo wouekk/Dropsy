@@ -1,5 +1,12 @@
 # Dropsy changelog
 
+## 0.8.4
+2026-12-27.
+- Searching no longer freezes the game. The work is spread over many frames, and the list appears when it is complete.
+- When the game sends the details of items later, only the mobs that drop them are looked at again.
+- Changing zones or settings and opening the window are lighter too, and so is the first look at an item's tooltip.
+- After an update of ForeverDB its data is read during the loading screen, not a moment later while you play.
+
 ## 0.8.3
 2026-12-27.
 - Text that is cut off with "..." shows in full in a tooltip when you hover over it: settings, mob lists, the chosen mob, the line under the page title and the alert popup.

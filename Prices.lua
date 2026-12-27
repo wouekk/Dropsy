@@ -30,7 +30,7 @@
 --  Effective value = price x factor, but never below the vendor price;
 --  vendor-valued items are always 1.0.
 --
---    Pr.Get(itemID) -> entry { price, tag, value, factor, tier, rate, perDay, bop }
+--    Pr.Get(itemID) -> entry { price, tag, value, factor, tier, rate, perDay, bop, open = facts missing }
 --    Pr.HasTSM() ; Pr.HasRegionData() ; Pr.SourceChoices()
 -------------------------------------------------------------------------------
 local _, ns = ...
@@ -141,10 +141,9 @@ local function ItemFacts(itemID)
     return tonumber(sellPrice), tonumber(bindType), true
 end
 
-local function VendorPrice(itemID)
+local function VendorPrice(itemID, sell)
     local v = TSMValue("VendorSell", itemID)
     if v then return v end
-    local sell = ItemFacts(itemID)
     return sell and sell > 0 and sell or nil
 end
 
@@ -208,9 +207,10 @@ local function Compute(itemID)
         e.perDay = perDay and perDay / 1000 or nil
     end
 
-    local sell, bind = ItemFacts(itemID)
+    local sell, bind, loaded = ItemFacts(itemID)
     e.bop = bind == 1
-    local vendor = VendorPrice(itemID)
+    e.open = loaded == false or nil             -- worked out again when the game has it
+    local vendor = VendorPrice(itemID, sell)
     -- Somebody always lists a grey sword for 10g
     local q = e.tag ~= "T" and D.Value.Quality(itemID)
     local junk = q == 0
@@ -258,18 +258,23 @@ function Pr.SetTest(map)
 end
 
 -- Item info that arrives late (binding, vendor price) changes values: batch it.
-local pendingRefresh = false
+-- Only for prices that waited for it. ITEM_INFO_ARRIVED({ [itemID] = true }), with
+-- MAX_BATCH items at most: after a big search thousands can come in one second.
+local MAX_BATCH = 300
+local arrived, nArrived = {}, 0         -- { set, set, ... }, items in the last one
+local function Hand()
+    local ids = table.remove(arrived, 1)
+    if arrived[1] then C_Timer.After(0.05, Hand) end
+    D.Fire("ITEM_INFO_ARRIVED", ids)
+end
 D.RegisterEvent("GET_ITEM_INFO_RECEIVED", function(_, itemID, success)
     if not success then return end
     itemID = tonumber(itemID)
-    if not (itemID and cache[itemID]) then return end
+    if not (itemID and cache[itemID] and cache[itemID].open) then return end
     cache[itemID] = nil
-    if pendingRefresh then return end
-    pendingRefresh = true
-    C_Timer.After(1, function()
-        pendingRefresh = false
-        D.Fire("ITEM_INFO_ARRIVED")
-    end)
+    if not arrived[1] then C_Timer.After(1, Hand) end
+    if not arrived[1] or nArrived >= MAX_BATCH then arrived[#arrived + 1], nArrived = {}, 0 end
+    arrived[#arrived][itemID], nArrived = true, nArrived + 1
 end)
 
 D.On("OPTIONS_CHANGED", Pr.Invalidate)

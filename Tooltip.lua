@@ -237,19 +237,13 @@ local function OnItemTooltip(tooltip, data)
     if not (P and P.enabled and P.itemLine) or not I.Ready() then return end
     local id = type(data) == "table" and PlainNumber(data.id)
     if not id or not I.Item(id) then return end
-    local list = I.ItemSources(id)
-    if not list or #list == 0 then return end
-    local best
-    for _, s in ipairs(list) do
-        if s.p > 0 then best = s; break end
-    end
-    best = best or list[1]
-    local m = I.Mob(best.npc)
+    local npc, p, mobs = I.BestSource(id)
+    local m = npc and I.Mob(npc)
     if not m then return end
     local zone = ZoneName(m)
-    local text = T.Color("accent", "Dropsy: ") .. T.Color("text", best.p > 0 and D.Chance(best.p) or "rate ?")
+    local text = T.Color("accent", "Dropsy: ") .. T.Color("text", p > 0 and D.Chance(p) or "rate ?")
         .. T.Color("dim", " from ") .. T.Color("text", m.n) .. (zone and T.Color("muted", " (" .. zone .. ")") or "")
-    if #list > 1 then text = text .. T.Color("muted", "  +" .. (#list - 1) .. " more") end
+    if mobs > 1 then text = text .. T.Color("muted", "  +" .. (mobs - 1) .. " more") end
     tooltip:AddLine(text, 1, 1, 1)
 end
 

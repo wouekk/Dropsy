@@ -21,6 +21,9 @@
 --
 --    Sc.Mob(npcID) -> result | nil
 --    Sc.Drop(packed) -> drop
+--    Sc.Warm(npcID)      its prices first, with pauses, inside a D.Job
+--    Sc.Epoch()          changes when every result is out of date
+--    SCORES_CHANGED({ [npcID] = true })   fired when only these are
 --    Sc.ForName(name, level) -> result | nil, variants   (best matching variant)
 --    Sc.Top(result, n) -> { drop, ... }  (best by value, the jackpot always in)
 --    Sc.Badge(result) -> is it worth a nameplate badge?
@@ -36,9 +39,10 @@ local I, V, Pr = D.Index, D.Value, D.Prices
 local Sc = {}
 D.Score = Sc
 
-local type, ipairs, pairs, tsort = type, ipairs, pairs, table.sort
+local type, ipairs, pairs, tsort, floor = type, ipairs, pairs, table.sort, math.floor
 
 local cache, cacheEpoch = {}, -1
+local users = {}             -- [itemID] = { [npcID] = true }: scored before the game knew the item
 local localEpoch = 0
 
 local function Epoch() return Pr.Epoch() * 1000 + localEpoch end
@@ -47,6 +51,8 @@ local function SortDrops(a, b)
     if a.ev ~= b.ev then return a.ev > b.ev end
     return (a.value or 0) > (b.value or 0)
 end
+
+function Sc.Epoch() return Epoch() end
 
 -- One packed drop with its price. cat is nil when it is not valuable.
 function Sc.Drop(v, skin)
@@ -58,7 +64,7 @@ function Sc.Drop(v, skin)
         skin = skin, steady = steady, valuable = valuable,
         id = id, p = p, trust = trust, cat = cat, jackpot = jackpot, q = V.Quality(id),
         price = e.price, value = e.value, tag = e.tag, tier = e.tier,
-        rate = e.rate, perDay = e.perDay, ev = p * (e.value or 0),
+        rate = e.rate, perDay = e.perDay, ev = p * (e.value or 0), open = e.open,
     }
 end
 
@@ -94,9 +100,21 @@ function Sc.CheckSkinning()
     if D.Steady() and D.P.steady.skin then D.Fire("OPTIONS_CHANGED") end
 end
 
+-- A price costs far more than all the rest of a result
+function Sc.Warm(npc)
+    local m = I.Mob(npc)
+    if not m or cacheEpoch == Epoch() and cache[npc] ~= nil then return end
+    local function warm(v)
+        Pr.Get(floor(v / 65536))
+        D.Step()
+    end
+    I.EachDrop(m, warm)
+    if D.Steady() and skinner and D.P.steady.skin and type(m.s) == "table" then for _, v in ipairs(m.s) do warm(v) end end
+end
+
 function Sc.Mob(npc)
     local ep = Epoch()
-    if cacheEpoch ~= ep then cache = {}; cacheEpoch = ep end
+    if cacheEpoch ~= ep then cache, users, cacheEpoch = {}, {}, ep end
     local hit = cache[npc]
     if hit ~= nil then return hit or nil end
 
@@ -111,6 +129,11 @@ function Sc.Mob(npc)
     local function add(v, skin)
         local d = Sc.Drop(v, skin)
         local p = d.p
+        if d.open then
+            local u = users[d.id]
+            if not u then u = {}; users[d.id] = u end
+            u[npc] = true
+        end
         if d.cat and (p > 0 or showUnknown) then
             res.drops[#res.drops + 1] = d
             if p > 0 then
@@ -197,6 +220,14 @@ end
 function Sc.Invalidate() localEpoch = localEpoch + 1 end
 
 D.On("INDEX_READY", Sc.Invalidate)
-D.On("ITEM_INFO_ARRIVED", Sc.Invalidate)
+-- Only the mobs that drop one of these, and only if they were scored without it
+D.On("ITEM_INFO_ARRIVED", function(ids)
+    local npcs = {}
+    for id in pairs(ids or {}) do
+        for npc in pairs(users[id] or {}) do npcs[npc] = true; cache[npc] = nil end
+        users[id] = nil
+    end
+    if next(npcs) then D.Fire("SCORES_CHANGED", npcs) end
+end)
 D.On("LOGIN", Sc.CheckSkinning)
 D.RegisterEvent("SKILL_LINES_CHANGED", Sc.CheckSkinning)

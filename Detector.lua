@@ -19,7 +19,7 @@ local T, I, Sc, F, S, Fo = D.Theme, D.Index, D.Score, D.Fmt, D.Sources, D.Follow
 local Dt = {}
 D.Detector = Dt
 
-local pairs, ipairs, type, wipe, tsort, time = pairs, ipairs, type, wipe, table.sort, time
+local pairs, ipairs, type, tsort, time = pairs, ipairs, type, table.sort, time
 local PlainString, PlainBool, NameKey = D.PlainString, D.PlainBool, D.NameKey
 
 -- A hidden name is compared with every candidate (Secret.lua): the best ones only
@@ -29,6 +29,7 @@ local plateSig, looks = "", 0
 local zoneList = {}          -- results for the browser's zone tab
 local zoneLabel = nil        -- nil until this zone was looked at once
 local nearby = {}            -- [unit] = { npc, name }
+local watched = {}           -- [npc] = true: this zone's, the followed and the ones on plates
 
 function Dt.TooltipCandidates() return tipCands end
 -- also a text that changes whenever a badge chosen from them would look different
@@ -70,14 +71,16 @@ function Dt.CurrentMobs()
     return out, label or (GetZoneText and GetZoneText()) or "Zone", false
 end
 
-function Dt.RebuildCandidates()
-    wipe(tipCands); wipe(plateCands); wipe(zoneList)
-    if not I.Ready() then return end
+-- Works it out without touching what is in use: as a job it takes many frames
+local function Collect()
+    local tipCands, plateCands, zoneList, watched = {}, {}, {}, {}
+    if not I.Ready() then return { tips = tipCands, plates = plateCands, zone = zoneList, watched = watched } end
     local P = D.P
     local list, label = Dt.CurrentMobs()
-    zoneLabel = label
     local best = {}
     for _, npc in ipairs(list) do
+        watched[npc] = true
+        Sc.Warm(npc)
         local res = Sc.Mob(npc)
         if res and Sc.Worth(res, 0) then
             local cur = best[res.name]
@@ -93,6 +96,7 @@ function Dt.RebuildCandidates()
     -- followed mobs first, then jackpots, then by value
     local function add(res, followed, name)
         name = name or res.name
+        D.Step()
         if #tipCands < MAX_TIPS then
             tipCands[#tipCands + 1] = { name = name, text = F.Block(res, P.tooltip.lines or 3) }
         end
@@ -106,6 +110,7 @@ function Dt.RebuildCandidates()
     end
     -- followed mobs from anywhere: their circle works in dungeons and combat too
     for _, e in ipairs(Fo.List()) do
+        for _, npc in ipairs(I.ByName(e.name) or {}) do watched[npc] = true; Sc.Warm(npc) end
         if not done[NameKey(e.name)] then
             local res = Sc.ForName(e.name)
             if res then add(res, true, e.name)
@@ -119,17 +124,30 @@ function Dt.RebuildCandidates()
     end
     local sig = { looks }
     for _, c in ipairs(plateCands) do sig[#sig + 1] = c.name; sig[#sig + 1] = c.text end
-    plateSig = table.concat(sig, "\n")
+    return { tips = tipCands, plates = plateCands, zone = zoneList, watched = watched, label = label, sig = table.concat(sig, "\n") }
+end
+
+local function Publish(c)
+    tipCands, plateCands, zoneList, watched = c.tips, c.plates, c.zone, c.watched
+    if not c.label then return end              -- no index yet
+    zoneLabel, plateSig = c.label, c.sig
     D.Fire("CANDIDATES_READY")
 end
 
+-- At once, in one go
+function Dt.RebuildCandidates()
+    D.StopJob("zone")
+    Publish(Collect())
+end
+
 local pending = false
+local function StartRebuild() D.Job("zone", Collect, Publish) end
 local function Schedule()
     if pending then return end
     pending = true
     C_Timer.After(0.5, function()
         pending = false
-        D.RunOutOfCombat(Dt.RebuildCandidates)
+        D.RunOutOfCombat(StartRebuild)
     end)
 end
 Dt.Schedule = Schedule
@@ -388,6 +406,9 @@ local function Seen(unit, quiet)
     if PlainBool(UnitCanAttack("player", unit)) == false then return end
     local name = PlainString(UnitName(unit))
     if not name then return end
+    local npc = F.NpcFromGUID(UnitGUID(unit))
+    if npc then watched[npc] = true
+    else for _, id in ipairs(I.ByName(name) or {}) do watched[id] = true end end
     local res = F.ScoreUnit(unit, nil, name)
     local followed = Fo.Is(name)
     if followed then Fo.Learn(name) end
@@ -451,7 +472,10 @@ D.On("CANDIDATES_READY", Rescan)
 D.RegisterEvent("PLAYER_REGEN_ENABLED", function() C_Timer.After(0.5, Rescan) end)
 D.On("OPTIONS_CHANGED", Schedule)
 D.On("PRICES_CHANGED", Schedule)
-D.On("ITEM_INFO_ARRIVED", Schedule)
+-- Most item details belong to a search: they change nothing here
+D.On("SCORES_CHANGED", function(npcs)
+    for npc in pairs(npcs) do if watched[npc] then Schedule() return end end
+end)
 D.On("FOLLOW_CHANGED", Schedule)
 D.On("LOOKS_CHANGED", function() looks = looks + 1; Schedule() end)
 

@@ -13,7 +13,7 @@ local T, I, Sc, F, Pr, S, Dt, Fo, V = D.Theme, D.Index, D.Score, D.Fmt, D.Prices
 local B = {}
 D.Browser = B
 
-local ipairs, type, format, lower, tsort, floor = ipairs, type, string.format, D.Lower, table.sort, math.floor
+local pairs, ipairs, type, format, lower, floor = pairs, ipairs, type, string.format, D.Lower, math.floor
 
 local W, H, SIDE, HEAD, PAD = 920, 580, 184, 78, T.PAD
 local INNER = W - SIDE - PAD * 2
@@ -85,8 +85,8 @@ end
 -- high: the high end first. tie(a, b) decides between equals.
 local function sortBy(list, value, high, tie)
     local v = {}
-    for _, e in ipairs(list) do v[e] = value(e) end
-    tsort(list, function(a, b)
+    for _, e in ipairs(list) do v[e] = value(e); D.Step() end
+    D.Sort(list, function(a, b)
         local x, y = v[a], v[b]
         if x == y then return tie(a, b) end
         if x == nil or y == nil then return y == nil end
@@ -108,7 +108,8 @@ end
 
 -- The mob list's sorting. A search has its own, and until you pick one it goes
 -- by what you searched for.
-local byItem = false
+local SearchSort
+local foundByItem = false      -- the search on screen found items only
 local function MobSort()
     local P = D.P.browser
     if current ~= "search" then
@@ -116,6 +117,10 @@ local function MobSort()
         if P.steadySort then return P.steadySort, P.steadyDesc end
         return "hour", true
     end
+    return SearchSort(foundByItem)
+end
+function SearchSort(byItem)
+    local P = D.P.browser
     if P.searchSort and (P.searchSort ~= "hour" or D.Steady()) then return P.searchSort, P.searchDesc end
     return byItem and "chance" or D.Steady() and "hour" or "value", true
 end
@@ -147,28 +152,125 @@ local function Plain(npc, m)
     return { npc = npc, name = m.n, l1 = m.l1, l2 = m.l2 or m.l1, rank = m.r or 0, value = 0, raw = 0, anyP = 0, drops = {}, unknown = 0 }
 end
 
--- -> list, true when only items were found
-local function SearchResults(q)
-    local out, mobs = {}, 0
-    if not q or #q < 2 or not I.Ready() then return out, false end
-    q = lower(q)
-    local wanted, any = {}, false
+-------------------------------------------------------------------------------
+--  Searching. "cloth" is on thousands of mobs with a price for each of their
+--  drops, half a second of work and more. So it is a job of many small steps,
+--  and the list on screen stays until the new one is complete. A finished
+--  search is kept: drawing the page again, another zone or other settings that
+--  change no price cost nothing. When the game has the details of some items,
+--  only the mobs that wait for them are looked at again.
+-------------------------------------------------------------------------------
+-- find = { want = what it is for, as Wanted() wrote it, q, done = the list is complete,
+-- hits = every mob it is about, at = the same by id, todo = those whose entry has to be
+-- made (again) }. A hit: { npc, m, named = by its name, drops = packed drops searched
+-- for, waits = is in todo, it = its entry on the list or nil }.
+local find, foundFor
+local found = {}
+
+local function Wanted()
+    local q = win.search:GetText()
+    if not q or #q < 2 or not I.Ready() then return nil end
+    return lower(q) .. "\n" .. I.Serial() .. "\n" .. Sc.Epoch(), lower(q)
+end
+
+local function FindHits(s)
+    local wanted, any, q = {}, false, s.q
+    local hits, at, n = {}, {}, 0
     I.EachItem(function(id, it)
         if it.n and lower(it.n):find(q, 1, true) then wanted[id], any = true, true end
+        n = n + 1
+        if n % 20 == 0 then D.Step() end
     end)
     I.EachMob(function(npc, m)
-        if m.n and lower(m.n):find(q, 1, true) then
-            local res = Sc.Mob(npc)
-            if res then out[#out + 1] = { res = res }; mobs = mobs + 1; return end
+        local named, drops = m.n and lower(m.n):find(q, 1, true) ~= nil, nil
+        if any then
+            I.EachDrop(m, function(v)
+                if wanted[floor(v / 65536)] then drops = drops or {}; drops[#drops + 1] = v end
+            end)
         end
-        if not any then return end
-        local match
-        I.EachDrop(m, function(v)
-            if wanted[floor(v / 65536)] then match = match or {}; match[#match + 1] = Sc.Drop(v) end
-        end)
-        if match then out[#out + 1] = { res = Sc.Mob(npc) or Plain(npc, m), match = match } end
+        if named or drops then
+            local h = { npc = npc, m = m, named = named, drops = drops }
+            hits[#hits + 1], at[npc] = h, h
+        end
+        n = n + 1
+        if n % 5 == 0 then D.Step() end
     end)
-    return out, mobs == 0 and any
+    local todo = {}
+    for i, h in ipairs(hits) do todo[i], h.waits = h, true end
+    s.any, s.at, s.todo, s.hits = any, at, todo, hits
+end
+
+local function MakeEntry(h)
+    Sc.Warm(h.npc)
+    for _, v in ipairs(h.drops or {}) do Pr.Get(floor(v / 65536)); D.Step() end
+    h.waits = nil
+    local res = Sc.Mob(h.npc)
+    if h.named and res then h.it = { res = res, named = true }
+    elseif h.drops then
+        local match = {}
+        for i, v in ipairs(h.drops) do match[i] = Sc.Drop(v) end
+        h.it = { res = res or Plain(h.npc, h.m), match = match }
+    else h.it = nil end
+end
+
+-- Everything that is still to do for this search
+local function Search(s)
+    if not s.hits then FindHits(s) end
+    repeat
+        local todo = s.todo
+        while todo[1] do
+            s.left = #todo / #s.hits
+            MakeEntry(table.remove(todo))
+            D.Step()
+        end
+        local list, named = {}, false
+        for _, h in ipairs(s.hits) do
+            if h.it then list[#list + 1] = h.it; named = named or h.it.named end
+        end
+        local byItem = not named and s.any
+        local key, high = SearchSort(byItem)
+        s.sort = key .. tostring(high)
+        for _, it in ipairs(list) do it.drop = ShownDrop(it, key); D.Step() end
+        sortBy(list, sortOf(MOB_SORTS, key)[5], high, mobTie)
+        s.list, s.byItem = list, byItem
+    until not s.todo[1]                  -- details of items came in meanwhile
+    return s
+end
+
+local starting = false
+local function Found(s)
+    if s ~= find then return end
+    s.done = true
+    found, foundByItem, foundFor = s.list, s.byItem, s.want
+    if current == "search" and not starting then B.Refresh() end
+end
+
+-- Is the list for what is in the field still being made?
+local function Searching() return find ~= nil and find.want ~= foundFor end
+
+-- Starts or goes on with the search in the field when its list is not up to date
+local function UpdateSearch()
+    if starting then return end
+    local want, q = Wanted()
+    if not want then
+        D.StopJob("search")
+        find, found, foundByItem, foundFor = nil, {}, false, nil
+        return
+    end
+    if not find or find.want ~= want then
+        find = { want = want, q = q }
+    elseif not find.done then
+        if D.Busy("search") then return end
+    elseif not find.todo[1] then
+        local key, high = SearchSort(find.byItem)
+        if find.sort == key .. tostring(high) then return end
+    end
+    find.done = nil
+    -- a small search is done at once, and drawn by who asked
+    starting = true
+    local s = find
+    D.Job("search", function() return Search(s) end, Found)
+    starting = false
 end
 
 local function BuildItems()
@@ -182,7 +284,9 @@ local function BuildItems()
             list[#list + 1] = { res = Sc.ForName(e.name) or Dt.Stub(e.name) }
         end
     else
-        list, byItem = SearchResults(win.search:GetText())
+        UpdateSearch()
+        items = found
+        return
     end
     local key, high = MobSort()
     for _, it in ipairs(list) do it.drop = ShownDrop(it, key) end
@@ -721,6 +825,7 @@ local function RefreshSub()
     elseif st == "error" then text = T.Color("red", "The drop data could not be read. Type /dropsy rebuild.")
     elseif current == "nearby" then text = "Worthwhile mobs on your screen right now."
     elseif current == "follow" then text = "Mobs you want to find again."
+    elseif current == "search" and Searching() then text = format("Searching, %d%% done.", floor((1 - (find.left or 1)) * 100))
     elseif current == "search" then text = "Mobs by their name, or by what they drop."
     else
         local _, zone = Dt.ZoneResults()
@@ -736,6 +841,7 @@ local EMPTY = {
     nearby = { "nearby", "No worthwhile mobs in sight", "They show up here as soon as you can see their nameplates." },
     follow = { "follow", "You follow no mobs yet", "Click a mob's alert, press Follow on its page, or target it and type /dropsy follow." },
     search = { "search", "Search all drops", "Type at least two letters of a mob or an item." },
+    searching = { "search", "Searching", "Looking up what every drop is worth." },
     miss = { "search", "Nothing found", "Try fewer letters, or check your settings for what counts as valuable." },
     loading = { "data", "Loading", "The drop data will be here in a moment." },
     building = { "data", "Reading the drop data", "This runs in the background and takes a moment after an update." },
@@ -749,7 +855,7 @@ local function RefreshList()
     page.count:SetText(#items > 0 and (#items == 1 and "1 mob" or #items .. " mobs") or "")
     page.list:SetItems(items)
     local st = I.State()
-    local e = #items == 0 and ((st ~= "error" or not I.Ready()) and EMPTY[st] or current ~= "follow" and B.Loading() and EMPTY.loading or current == "search" and #win.search:GetText() >= 2 and EMPTY.miss or EMPTY[current])
+    local e = #items == 0 and ((st ~= "error" or not I.Ready()) and EMPTY[st] or current ~= "follow" and B.Loading() and EMPTY.loading or current == "search" and #win.search:GetText() >= 2 and (Searching() and EMPTY.searching or EMPTY.miss) or EMPTY[current])
     page.empty:SetShown(e and true or false)
     if e then
         page.empty.glyph:SetGlyph(e[1])
@@ -827,13 +933,17 @@ local function Build()
     BuildList(win.lists)
     D.Options.Build(win.settings, INNER)
     win:SetScript("OnShow", function() B.Refresh() end)
-    -- live progress while the index builds
+    -- live progress while the index builds or a long search runs
     local acc = 0
     win:SetScript("OnUpdate", function(_, elapsed)
         acc = acc + elapsed
-        if acc < 1 then return end
+        local busy = current == "search" and Searching()
+        if acc < (busy and 0.2 or 1) then return end
         acc = 0
-        if I.State() == "building" then RefreshSub() end
+        if busy or I.State() == "building" then RefreshSub() end
+    end)
+    win:HookScript("OnHide", function()
+        if find and not find.done then D.StopJob("search"); find = nil end
     end)
 end
 
@@ -869,6 +979,20 @@ end)
 for _, msg in ipairs({ "INDEX_READY", "INDEX_BUILDING", "CANDIDATES_READY", "OPTIONS_CHANGED", "LOOKS_CHANGED", "FOLLOW_CHANGED" }) do
     D.On(msg, function() B.Refresh() end)
 end
+-- The game has the details of some items now: only these mobs have another value
+D.On("SCORES_CHANGED", function(npcs)
+    local hit = selected ~= nil and npcs[selected.npc] or false
+    if find and find.at then
+        for npc in pairs(npcs) do
+            local h = find.at[npc]
+            if h then
+                hit = true
+                if not h.waits then h.waits = true; find.todo[#find.todo + 1] = h end
+            end
+        end
+    end
+    if hit and B.Page() and current ~= "settings" then B.Refresh() end
+end)
 -- Mobs come and go all the time: only their own page is drawn again for it
 D.On("NEARBY_CHANGED", function()
     if B.Page() == "nearby" then B.Refresh() elseif B.Page() then RefreshSide() end
